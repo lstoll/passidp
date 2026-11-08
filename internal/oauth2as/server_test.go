@@ -57,9 +57,10 @@ func TestCodeToken(t *testing.T) {
 			config: Config{
 				Issuer: issuer,
 
-				Storage:          s,
-				Signer:           signer,
-				VerificationKeys: verifier,
+				Storage:           s,
+				Signer:            signer,
+				VerificationKeys:  verifier,
+				SigningAlgorithms: []jwt.Algorithm{jwt.ES256, jwt.RS256},
 
 				TokenHandler: func(_ context.Context, req *TokenRequest) (*TokenResponse, error) {
 					return &TokenResponse{}, nil

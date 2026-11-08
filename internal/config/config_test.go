@@ -3,6 +3,8 @@ package config
 import (
 	"strings"
 	"testing"
+
+	"lds.li/oauth2ext/jwt"
 )
 
 func TestClientAuthenticationConfigValidation(t *testing.T) {
@@ -39,5 +41,90 @@ func TestClientAuthenticationConfigValidation(t *testing.T) {
 				t.Fatalf("Validate() error = %v, want substring %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestSigningAlgorithmConfig(t *testing.T) {
+	tests := []struct {
+		name    string
+		cfg     Config
+		wantErr string
+	}{
+		{name: "defaults"},
+		{
+			name: "ML-DSA-44 enabled and used",
+			cfg: Config{
+				SigningAlgorithms: []jwt.Algorithm{jwt.ES256, jwt.MLDSA44},
+				Clients:           []Client{{IDTokenSigningAlg: jwt.MLDSA44, AccessTokenSigningAlg: jwt.MLDSA44}},
+			},
+		},
+		{
+			name:    "client alg not enabled",
+			cfg:     Config{Clients: []Client{{IDTokenSigningAlg: jwt.MLDSA44}}},
+			wantErr: `idTokenSigningAlg: algorithm "ML-DSA-44" is not in signingAlgorithms`,
+		},
+		{
+			name:    "client access alg not enabled",
+			cfg:     Config{Clients: []Client{{AccessTokenSigningAlg: jwt.MLDSA44}}},
+			wantErr: `accessTokenSigningAlg: algorithm "ML-DSA-44" is not in signingAlgorithms`,
+		},
+		{
+			name:    "unsupported algorithm",
+			cfg:     Config{SigningAlgorithms: []jwt.Algorithm{jwt.ES256, jwt.PS256}},
+			wantErr: `unsupported algorithm "PS256"`,
+		},
+		{
+			name:    "duplicate algorithm",
+			cfg:     Config{SigningAlgorithms: []jwt.Algorithm{jwt.ES256, jwt.ES256}},
+			wantErr: `duplicate algorithm "ES256"`,
+		},
+		{
+			name:    "default not enabled",
+			cfg:     Config{SigningAlgorithms: []jwt.Algorithm{jwt.MLDSA44}},
+			wantErr: `defaultIDTokenSigningAlg: algorithm "ES256" is not in signingAlgorithms`,
+		},
+		{
+			name:    "useRS256 conflicts",
+			cfg:     Config{Clients: []Client{{UseRS256: true, IDTokenSigningAlg: jwt.ES256}}},
+			wantErr: "useRS256 conflicts with idTokenSigningAlg",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.cfg.Issuer = "https://issuer.example"
+			for i := range tt.cfg.Clients {
+				tt.cfg.Clients[i].ID = "test"
+				tt.cfg.Clients[i].Public = true
+				tt.cfg.Clients[i].RedirectURLs = []string{"http://127.0.0.1/callback"}
+			}
+			if err := tt.cfg.SetDefaults(); err != nil {
+				t.Fatal(err)
+			}
+			err := tt.cfg.Validate()
+			if tt.wantErr == "" && err != nil {
+				t.Fatalf("Validate() error = %v", err)
+			}
+			if tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
+				t.Fatalf("Validate() error = %v, want substring %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestUseRS256SetsIDTokenSigningAlg(t *testing.T) {
+	cfg := Config{Clients: []Client{{UseRS256: true}}}
+	if err := cfg.SetDefaults(); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Clients[0].IDTokenSigningAlg; got != jwt.RS256 {
+		t.Fatalf("IDTokenSigningAlg = %q, want RS256", got)
+	}
+}
+
+func TestDeprecations(t *testing.T) {
+	cfg := Config{Clients: []Client{{ID: "old", UseRS256: true}, {ID: "new", IDTokenSigningAlg: jwt.RS256}}}
+	got := cfg.Deprecations()
+	if len(got) != 1 || !strings.Contains(got[0], "client old: useRS256 is deprecated") {
+		t.Fatalf("Deprecations() = %q, want one useRS256 warning for client old", got)
 	}
 }

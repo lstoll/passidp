@@ -12,6 +12,7 @@ import (
 	"lds.li/keyset/insecurecleartext"
 	"lds.li/keyset/memstore"
 	"lds.li/oauth2ext/jwt"
+	"lds.li/passidp/internal/config"
 )
 
 func TestKeysetSignerRoundTrip(t *testing.T) {
@@ -19,11 +20,11 @@ func TestKeysetSignerRoundTrip(t *testing.T) {
 	t.Cleanup(cancel)
 
 	store := memstore.New(insecurecleartext.Keeper)
-	signer, keys, authenticator, err := initKeysets(ctx, store)
+	algorithms := config.SupportedSigningAlgorithms
+	signer, keys, authenticator, err := initKeysets(ctx, store, algorithms)
 	if err != nil {
 		t.Fatal(err)
 	}
-	algorithms := []jwt.Algorithm{jwt.ES256, jwt.RS256}
 	for _, algorithm := range algorithms {
 		if !signer.SupportsAlgorithm(algorithm) {
 			t.Fatalf("signer does not support %s", algorithm)
@@ -81,7 +82,7 @@ func TestOIDCHandlesReplaceAfterRotation(t *testing.T) {
 	t.Cleanup(cancel)
 
 	store := memstore.New(insecurecleartext.Keeper)
-	signer, keys, _, err := initKeysets(ctx, store)
+	signer, keys, _, err := initKeysets(ctx, store, config.DefaultSigningAlgorithms)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +117,7 @@ func TestOIDCHandlesReplaceAfterRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	nextSigner, nextKeys, err := loadOIDCHandles(ctx, store)
+	nextSigner, nextKeys, err := loadOIDCHandles(ctx, store, config.DefaultSigningAlgorithms)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,6 +148,34 @@ func TestOIDCHandlesReplaceAfterRotation(t *testing.T) {
 	}
 }
 
+func TestKeysetsOnlyProvisionEnabledAlgorithms(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+
+	store := memstore.New(insecurecleartext.Keeper)
+	signer, _, _, err := initKeysets(ctx, store, []jwt.Algorithm{jwt.ES256, jwt.MLDSA44})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !signer.SupportsAlgorithm(jwt.MLDSA44) || !signer.SupportsAlgorithm(jwt.ES256) {
+		t.Fatal("signer should support the enabled algorithms")
+	}
+	if signer.SupportsAlgorithm(jwt.RS256) {
+		t.Fatal("signer should not support RS256 when it is not enabled")
+	}
+	if _, err := store.Get(ctx, keysetIDOIDCRS256); err == nil {
+		t.Fatal("RS256 keyset should not be provisioned")
+	}
+}
+
+func TestEverySupportedAlgorithmHasKeyset(t *testing.T) {
+	for _, alg := range config.SupportedSigningAlgorithms {
+		if _, ok := oidcSigningKeysets[alg]; !ok {
+			t.Errorf("no keyset for supported algorithm %s", alg)
+		}
+	}
+}
+
 func jwtHeaderKID(t *testing.T, compact string) string {
 	t.Helper()
 	parts := strings.Split(compact, ".")
@@ -166,4 +195,52 @@ func jwtHeaderKID(t *testing.T, compact string) string {
 		t.Fatal("missing kid")
 	}
 	return kid
+}
+
+// A relying party fetching the published JWKS must be able to verify ML-DSA
+// tokens.
+func TestMLDSAJWKSRoundTrip(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+
+	store := memstore.New(insecurecleartext.Keeper)
+	signer, keys, _, err := initKeysets(ctx, store, []jwt.Algorithm{jwt.ES256, jwt.MLDSA44})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwks, err := json.Marshal(keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(jwks), `"kty":"AKP"`) || !strings.Contains(string(jwks), `"alg":"ML-DSA-44"`) {
+		t.Fatalf("JWKS missing ML-DSA-44 AKP key: %s", jwks)
+	}
+	if strings.Contains(string(jwks), `"priv"`) || strings.Contains(string(jwks), `"d"`) {
+		t.Fatalf("JWKS contains private key material: %s", jwks)
+	}
+
+	var parsed jwt.VerificationKeySet
+	if err := json.Unmarshal(jwks, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	compact, err := signer.Sign(ctx, map[string]any{
+		"sub": "test", "iat": now.Unix(), "exp": now.Add(time.Hour).Unix(),
+	}, jwt.SignOptions{Algorithm: jwt.MLDSA44})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, err := jwt.NewVerifier(&parsed, jwt.ValidationPolicy{
+		IgnoreIssuer:      true,
+		IgnoreAudiences:   true,
+		AllowedAlgorithms: []jwt.Algorithm{jwt.MLDSA44},
+		Type:              jwt.TypeAny,
+		RequireIssuedAt:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifier.Verify(compact); err != nil {
+		t.Fatalf("verify with published JWKS: %v", err)
+	}
 }

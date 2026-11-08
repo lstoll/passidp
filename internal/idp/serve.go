@@ -16,6 +16,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"lds.li/keyset"
 	"lds.li/oauth2ext/dpop"
+	"lds.li/oauth2ext/jwt"
 	"lds.li/passidp/internal/admincli"
 	"lds.li/passidp/internal/adminui"
 	"lds.li/passidp/internal/appsession"
@@ -103,7 +104,7 @@ func (c *ServeCmd) Run(ctx context.Context, config *config.Config, paths admincl
 		g.Add(func() error { return remote.Run(loadCtx) }, func(error) { stopLoad() })
 	}
 	multiClients := clients.NewMultiClients(staticClients,
-		&clients.DynamicClients{DB: dynamicClientStore},
+		&clients.DynamicClients{DB: dynamicClientStore, SigningAlgorithms: config.SigningAlgorithms},
 	)
 
 	if err := credStore.ApplyConfig(config.Users, config.ParsedIssuer.Hostname()); err != nil {
@@ -180,7 +181,11 @@ func (c *ServeCmd) Run(ctx context.Context, config *config.Config, paths admincl
 
 // NewIDP creates a new IDP server for the given params.
 func NewIDP(ctx context.Context, g *run.Group, cfg *config.Config, credStore *storage.CredentialFile, oauth2 *oauth2as.Storage, sessionKV session.KV, keysetStore keyset.AdminStore, enrollments *storage.EnrollmentStore, dpopReplay dpop.ReplayStore, issuerURL *url.URL, clients *clients.MultiClients) (http.Handler, error) {
-	oidcSigner, oidcKeys, sessionMAC, err := initKeysets(ctx, keysetStore)
+	signingAlgs := cfg.SigningAlgorithms
+	if len(signingAlgs) == 0 {
+		signingAlgs = config.DefaultSigningAlgorithms
+	}
+	oidcSigner, oidcKeys, sessionMAC, err := initKeysets(ctx, keysetStore, signingAlgs)
 	if err != nil {
 		return nil, fmt.Errorf("initializing keysets: %w", err)
 	}
@@ -310,6 +315,10 @@ func NewIDP(ctx context.Context, g *run.Group, cfg *config.Config, credStore *st
 		Signer:           oidcSigner,
 		VerificationKeys: oidcKeys,
 
+		SigningAlgorithms:                  signingAlgs,
+		DefaultIDTokenSigningAlgorithm:     cfg.DefaultIDTokenSigningAlg,
+		DefaultAccessTokenSigningAlgorithm: cfg.DefaultAccessTokenSigningAlg,
+
 		DPoPVerifier: dpopVerifier,
 
 		TokenHandler:    oidchHandlers.TokenHandler,
@@ -335,6 +344,9 @@ func NewIDP(ctx context.Context, g *run.Group, cfg *config.Config, credStore *st
 	pmd.TokenEndpoint = issuerURL.String() + "/token"
 	pmd.UserinfoEndpoint = issuerURL.String() + "/userinfo"
 	pmd.RegistrationEndpoint = fmt.Sprintf("%s/registerClient", issuerURL.String())
+	pmd.IDTokenSigningAlgValuesSupported = algorithmNames(signingAlgs)
+	pmd.TokenEndpointAuthSigningAlgValuesSupported = algorithmNames(oauth2as.ClientAssertionAlgorithms)
+	pmd.DPoPSigningAlgValuesSupported = algorithmNames(oauth2as.DPoPAlgorithms)
 
 	disco, err := discovery.NewOIDCConfigurationHandler(discovery.ConfigurationHandlerConfig{
 		Metadata:         pmd,
@@ -380,4 +392,12 @@ func addDBSCRoutes(websvr *web.Server) {
 	})
 	websvr.Handle("POST "+dbscRegistrationPath, unreachable, auth.SkipAuthn)
 	websvr.Handle("POST "+dbscRefreshPath, unreachable, auth.SkipAuthn)
+}
+
+func algorithmNames(algs []jwt.Algorithm) []string {
+	names := make([]string, len(algs))
+	for i, alg := range algs {
+		names[i] = string(alg)
+	}
+	return names
 }

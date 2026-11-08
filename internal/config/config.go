@@ -18,8 +18,19 @@ import (
 	"github.com/alecthomas/kong"
 	"github.com/tailscale/hujson"
 	"golang.org/x/time/rate"
+	"lds.li/oauth2ext/jwt"
 	"sigs.k8s.io/yaml"
 )
+
+// SupportedSigningAlgorithms are the token signing algorithms this issuer can
+// keep keys for.
+var SupportedSigningAlgorithms = []jwt.Algorithm{
+	jwt.ES256, jwt.RS256, jwt.MLDSA44, jwt.MLDSA65, jwt.MLDSA87,
+}
+
+// DefaultSigningAlgorithms are used when Config.SigningAlgorithms is unset.
+// RS256 is mandatory to implement for OpenID Providers.
+var DefaultSigningAlgorithms = []jwt.Algorithm{jwt.ES256, jwt.RS256}
 
 type Config struct {
 	// Issuer is the issuer URL for this config.
@@ -55,6 +66,21 @@ type Config struct {
 	// refresh tokens, during this time the old token can still be used to
 	// account for network issues etc.. Defaults to 1 minute.
 	RefreshTokenRotationGracePeriod JSONDuration `json:"refresh_token_rotation_grace_period,omitempty"`
+
+	// SigningAlgorithms are the algorithms the issuer keeps signing keys for.
+	// Each gets its own rotated keyset, published in the JWKS and advertised
+	// in discovery. Clients can only select algorithms listed here. Defaults
+	// to DefaultSigningAlgorithms.
+	//
+	// Removing an algorithm stops publishing its keys immediately, so tokens
+	// already signed with it stop verifying.
+	SigningAlgorithms []jwt.Algorithm `json:"signingAlgorithms,omitempty"`
+	// DefaultIDTokenSigningAlg is used for clients that don't set
+	// idTokenSigningAlg. Defaults to ES256.
+	DefaultIDTokenSigningAlg jwt.Algorithm `json:"defaultIDTokenSigningAlg,omitempty"`
+	// DefaultAccessTokenSigningAlg is used for clients that don't set
+	// accessTokenSigningAlg. Defaults to ES256.
+	DefaultAccessTokenSigningAlg jwt.Algorithm `json:"defaultAccessTokenSigningAlg,omitempty"`
 
 	// Serving contains configuration for serving the OIDC server.
 	Serving ServingConfig `json:"serving"`
@@ -108,6 +134,19 @@ func (c *Config) SetDefaults() error {
 		if len(cl.RequiredGroups) > 0 {
 			cl.AuthorizationPolicy = calculateAuthPolicyForClient(cl)
 		}
+		if cl.UseRS256 && cl.IDTokenSigningAlg == "" {
+			cl.IDTokenSigningAlg = jwt.RS256
+		}
+	}
+
+	if len(c.SigningAlgorithms) == 0 {
+		c.SigningAlgorithms = slices.Clone(DefaultSigningAlgorithms)
+	}
+	if c.DefaultIDTokenSigningAlg == "" {
+		c.DefaultIDTokenSigningAlg = jwt.ES256
+	}
+	if c.DefaultAccessTokenSigningAlg == "" {
+		c.DefaultAccessTokenSigningAlg = jwt.ES256
 	}
 
 	if c.SessionDuration == 0 {
@@ -154,8 +193,42 @@ func (c *Config) Validate() error {
 		c.ParsedIssuer = u
 	}
 
+	seenAlgs := make(map[jwt.Algorithm]struct{}, len(c.SigningAlgorithms))
+	for _, alg := range c.SigningAlgorithms {
+		if !slices.Contains(SupportedSigningAlgorithms, alg) {
+			validErr = errors.Join(validErr, fmt.Errorf("signingAlgorithms: unsupported algorithm %q (supported: %v)", alg, SupportedSigningAlgorithms))
+		}
+		if _, ok := seenAlgs[alg]; ok {
+			validErr = errors.Join(validErr, fmt.Errorf("signingAlgorithms: duplicate algorithm %q", alg))
+		}
+		seenAlgs[alg] = struct{}{}
+	}
+	if c.DefaultIDTokenSigningAlg != "" {
+		if err := c.checkSigningAlg("defaultIDTokenSigningAlg", c.DefaultIDTokenSigningAlg); err != nil {
+			validErr = errors.Join(validErr, err)
+		}
+	}
+	if c.DefaultAccessTokenSigningAlg != "" {
+		if err := c.checkSigningAlg("defaultAccessTokenSigningAlg", c.DefaultAccessTokenSigningAlg); err != nil {
+			validErr = errors.Join(validErr, err)
+		}
+	}
+
 	clientIDs := make(map[string]struct{}, len(c.Clients))
 	for _, cl := range c.Clients {
+		if cl.UseRS256 && cl.IDTokenSigningAlg != "" && cl.IDTokenSigningAlg != jwt.RS256 {
+			validErr = errors.Join(validErr, fmt.Errorf("client %s: useRS256 conflicts with idTokenSigningAlg %q", cl.ID, cl.IDTokenSigningAlg))
+		}
+		if cl.IDTokenSigningAlg != "" {
+			if err := c.checkSigningAlg("client "+cl.ID+" idTokenSigningAlg", cl.IDTokenSigningAlg); err != nil {
+				validErr = errors.Join(validErr, err)
+			}
+		}
+		if cl.AccessTokenSigningAlg != "" {
+			if err := c.checkSigningAlg("client "+cl.ID+" accessTokenSigningAlg", cl.AccessTokenSigningAlg); err != nil {
+				validErr = errors.Join(validErr, err)
+			}
+		}
 		if cl.ID == "" {
 			validErr = errors.Join(validErr, fmt.Errorf("client %s missing ID", cl.ID))
 		} else if _, ok := clientIDs[cl.ID]; ok {
@@ -237,6 +310,31 @@ func (c *Config) Validate() error {
 	}
 
 	return validErr
+}
+
+// Deprecations returns a warning for each deprecated setting in use. They
+// still work, but should be migrated before they are removed.
+func (c *Config) Deprecations() []string {
+	var warnings []string
+	for _, cl := range c.Clients {
+		if cl.UseRS256 {
+			warnings = append(warnings, fmt.Sprintf(`client %s: useRS256 is deprecated, use idTokenSigningAlg: "RS256" instead`, cl.ID))
+		}
+	}
+	return warnings
+}
+
+// checkSigningAlg reports an error if alg is not one of the configured
+// SigningAlgorithms, or the defaults when they are unset.
+func (c *Config) checkSigningAlg(field string, alg jwt.Algorithm) error {
+	algs := c.SigningAlgorithms
+	if len(algs) == 0 {
+		algs = DefaultSigningAlgorithms
+	}
+	if !slices.Contains(algs, alg) {
+		return fmt.Errorf("%s: algorithm %q is not in signingAlgorithms %v", field, alg, algs)
+	}
+	return nil
 }
 
 // getenvWithDefault maps FOO:-default to $FOO or default if $FOO is unset or

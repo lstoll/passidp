@@ -36,6 +36,10 @@ type Client struct {
 	SkipPKCE bool
 	// IDTokenSigningAlgorithm overrides the server default when set.
 	IDTokenSigningAlgorithm jwt.Algorithm
+	// AccessTokenSigningAlgorithm overrides the server default when set. Only
+	// set it from operator configuration: resource servers verify access
+	// tokens, so a client can't speak for what they support.
+	AccessTokenSigningAlgorithm jwt.Algorithm
 
 	// ClaimsPolicy modifies claims issued in ID tokens.
 	ClaimsPolicy string

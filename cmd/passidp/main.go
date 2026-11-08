@@ -104,6 +104,9 @@ func main() {
 	if err != nil {
 		clictx.Fatalf("parse config from %s: %v", rootCmd.ConfigFile.Filename, err)
 	}
+	for _, warning := range cfg.Deprecations() {
+		slog.Warn("deprecated config", slog.String("detail", warning))
+	}
 
 	if err := policy.ValidatePolicies(cfg); err != nil {
 		clictx.Fatalf("validate policies: %v", err)

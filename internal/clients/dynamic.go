@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"uuid"
@@ -24,6 +25,30 @@ var _ oauth2as.ClientSource = (*DynamicClients)(nil)
 
 type DynamicClients struct {
 	DB *storage.DynamicClientStore
+	// SigningAlgorithms are the issuer's enabled signing algorithms, which
+	// clients may request with id_token_signed_response_alg. Defaults to
+	// ES256 and RS256.
+	SigningAlgorithms []jwt.Algorithm
+}
+
+func (d *DynamicClients) signingAlgorithms() []jwt.Algorithm {
+	if len(d.SigningAlgorithms) == 0 {
+		return []jwt.Algorithm{jwt.ES256, jwt.RS256}
+	}
+	return d.SigningAlgorithms
+}
+
+// idTokenAlgorithm maps a registered id_token_signed_response_alg to an
+// enabled algorithm. Empty means the server default.
+func (d *DynamicClients) idTokenAlgorithm(requested string) (jwt.Algorithm, error) {
+	if requested == "" {
+		return "", nil
+	}
+	alg := jwt.Algorithm(requested)
+	if !slices.Contains(d.signingAlgorithms(), alg) {
+		return "", fmt.Errorf("unsupported id_token_signed_response_alg: %s (supported: %v)", requested, d.signingAlgorithms())
+	}
+	return alg, nil
 }
 
 func (d *DynamicClients) AddHandlers(r *web.Server) {
@@ -71,14 +96,11 @@ func (d *DynamicClients) Client(ctx context.Context, clientID string) (*oauth2as
 		return nil, fmt.Errorf("failed to parse client registration: %w", err)
 	}
 
-	var signingAlg jwt.Algorithm
-	switch registration.IDTokenSignedResponseAlg {
-	case "", "ES256":
-		signingAlg = jwt.ES256
-	case "RS256":
-		signingAlg = jwt.RS256
-	default:
-		return nil, fmt.Errorf("unsupported ID token signing algorithm %q", registration.IDTokenSignedResponseAlg)
+	// Access tokens always use the server default: a dynamic client can't
+	// speak for the resource servers that verify them.
+	signingAlg, err := d.idTokenAlgorithm(registration.IDTokenSignedResponseAlg)
+	if err != nil {
+		return nil, err
 	}
 
 	return &oauth2as.Client{
@@ -284,13 +306,8 @@ func (d *DynamicClients) validateClientRegistration(req *oidcclientreg.ClientReg
 		}
 	}
 
-	// Validate signing algorithm if specified
-	if req.IDTokenSignedResponseAlg != "" {
-		supportedAlgs := map[string]bool{"ES256": true, "RS256": true}
-
-		if !supportedAlgs[req.IDTokenSignedResponseAlg] {
-			return fmt.Errorf("unsupported id_token_signed_response_alg: %s (supported: ES256, RS256)", req.IDTokenSignedResponseAlg)
-		}
+	if _, err := d.idTokenAlgorithm(req.IDTokenSignedResponseAlg); err != nil {
+		return err
 	}
 
 	// Validate that SPA and native clients use appropriate redirect URIs

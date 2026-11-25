@@ -19,7 +19,6 @@ import (
 	"lds.li/oauth2ext/jwt"
 	"lds.li/passidp/internal/admincli"
 	"lds.li/passidp/internal/adminui"
-	"lds.li/passidp/internal/appsession"
 	"lds.li/passidp/internal/auth"
 	"lds.li/passidp/internal/clients"
 	"lds.li/passidp/internal/config"
@@ -67,7 +66,7 @@ func (c *ServeCmd) Run(ctx context.Context, config *config.Config, paths admincl
 	if err != nil {
 		return fmt.Errorf("create oauth2 storage: %w", err)
 	}
-	sessionKV, err := storage.NewSessionKV(sqlDB)
+	sessionStore, err := storage.NewSessionStore(sqlDB)
 	if err != nil {
 		return fmt.Errorf("create session store: %w", err)
 	}
@@ -80,7 +79,7 @@ func (c *ServeCmd) Run(ctx context.Context, config *config.Config, paths admincl
 	dpopReplayStore := storage.NewDPoPReplayStore(sqlDB)
 
 	g.Add(storage.OAuth2GarbageCollector(oauth2Store, 1*time.Hour))
-	g.Add(storage.SessionGarbageCollector(sessionKV, 1*time.Hour))
+	g.Add(storage.SessionGarbageCollector(sessionStore, 1*time.Hour))
 	g.Add(storage.EnrollmentGarbageCollector(enrollmentStore, 1*time.Hour))
 	g.Add(storage.DynamicClientGarbageCollector(dynamicClientStore, 1*time.Hour))
 	g.Add(storage.DPoPReplayGarbageCollector(dpopReplayStore, 1*time.Hour))
@@ -111,7 +110,7 @@ func (c *ServeCmd) Run(ctx context.Context, config *config.Config, paths admincl
 		return fmt.Errorf("apply passkey user config: %w", err)
 	}
 
-	idph, err := NewIDP(ctx, &g, config, credStore, oauth2Store, sessionKV, keysetStore, enrollmentStore, dpopReplayStore, config.ParsedIssuer, multiClients)
+	idph, err := NewIDP(ctx, &g, config, credStore, oauth2Store, sessionStore, keysetStore, enrollmentStore, dpopReplayStore, config.ParsedIssuer, multiClients)
 	if err != nil {
 		return fmt.Errorf("start server: %v", err)
 	}
@@ -180,7 +179,7 @@ func (c *ServeCmd) Run(ctx context.Context, config *config.Config, paths admincl
 }
 
 // NewIDP creates a new IDP server for the given params.
-func NewIDP(ctx context.Context, g *run.Group, cfg *config.Config, credStore *storage.CredentialFile, oauth2 *oauth2as.Storage, sessionKV session.KV, keysetStore keyset.AdminStore, enrollments *storage.EnrollmentStore, dpopReplay dpop.ReplayStore, issuerURL *url.URL, clients *clients.MultiClients) (http.Handler, error) {
+func NewIDP(ctx context.Context, g *run.Group, cfg *config.Config, credStore *storage.CredentialFile, oauth2 *oauth2as.Storage, sessionStore session.Store, keysetStore keyset.AdminStore, enrollments *storage.EnrollmentStore, dpopReplay dpop.ReplayStore, issuerURL *url.URL, clients *clients.MultiClients) (http.Handler, error) {
 	signingAlgs := cfg.SigningAlgorithms
 	if len(signingAlgs) == 0 {
 		signingAlgs = config.DefaultSigningAlgorithms
@@ -190,9 +189,12 @@ func NewIDP(ctx context.Context, g *run.Group, cfg *config.Config, credStore *st
 		return nil, fmt.Errorf("initializing keysets: %w", err)
 	}
 
-	sessionOpts := session.KVManagerOpts[appsession.Data]{
-		IdleTimeout:            cfg.SessionDuration.Duration(),
-		SessionIDAuthenticator: sessionMAC,
+	sessionOpts := session.ManagerOptions{
+		IdleTimeout:     cfg.SessionDuration.Duration(),
+		IDAuthenticator: sessionMAC,
+		KeyErrorHandler: func(ctx context.Context, key string, err error) {
+			slog.WarnContext(ctx, "discarding undecodable session value", slog.String("key", key), slog.String("error", err.Error()))
+		},
 	}
 	dbscEnabled := false
 	if dbscRefresh := cfg.Serving.DBSCRefreshInterval.Duration(); dbscRefresh > 0 {
@@ -200,20 +202,34 @@ func NewIDP(ctx context.Context, g *run.Group, cfg *config.Config, credStore *st
 			slog.WarnContext(ctx, "DBSC disabled: issuer must use HTTPS", slog.String("issuer", issuerURL.String()))
 		} else {
 			dbscEnabled = true
-			sessionOpts.DBSCRefreshInterval = dbscRefresh
-			sessionOpts.DBSCRegistrationPath = dbscRegistrationPath
-			sessionOpts.DBSCRefreshPath = dbscRefreshPath
-			sessionOpts.DBSCOrigin = issuerURL.Scheme + "://" + issuerURL.Host
+			sessionOpts.DBSC = &session.DBSCOptions{
+				// The library domain-separates grant and challenge MACs from
+				// cookie credential MACs, so one keyset serves both.
+				GrantAuthenticator: sessionMAC,
+				RefreshInterval:    dbscRefresh,
+				Origin:             issuerURL.Scheme + "://" + issuerURL.Host,
+				RegistrationPath:   dbscRegistrationPath,
+				RefreshPath:        dbscRefreshPath,
+			}
 			slog.InfoContext(ctx, "DBSC enabled",
 				slog.Duration("refresh_interval", dbscRefresh),
-				slog.String("origin", sessionOpts.DBSCOrigin),
+				slog.String("origin", sessionOpts.DBSC.Origin),
 			)
 		}
 	}
 
-	sessionManager, err := session.NewKVManager[appsession.Data](sessionKV, &sessionOpts)
+	sessionManager, err := session.NewManager(sessionStore, sessionOpts)
 	if err != nil {
 		return nil, fmt.Errorf("creating session manager: %w", err)
+	}
+	sessionMiddleware, err := session.NewMiddleware(sessionManager, session.MiddlewareOptions{
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			slog.ErrorContext(r.Context(), "loading session", slog.String("error", err.Error()))
+			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("creating session middleware: %w", err)
 	}
 
 	cspOpts := []csp.HandlerOpt{
@@ -231,9 +247,7 @@ func NewIDP(ctx context.Context, g *run.Group, cfg *config.Config, credStore *st
 	websvr, err := web.NewServer(&web.Config{
 		BaseURL: issuerURL,
 		AdditionalBrowserMiddleware: []func(http.Handler) http.Handler{
-			func(next http.Handler) http.Handler {
-				return sessionManager.Wrap(appsession.Bind(sessionManager)(next))
-			},
+			sessionMiddleware.Wrap,
 		},
 		Static:  webcommon.Static, // TODO - lstoll/web should not panic when not set
 		CSPOpts: cspOpts,

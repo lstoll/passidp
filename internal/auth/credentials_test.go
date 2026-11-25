@@ -9,7 +9,6 @@ import (
 	"time"
 	"uuid"
 
-	"lds.li/passidp/internal/appsession"
 	"lds.li/passidp/internal/storage"
 	"lds.li/web/httperror"
 	"lds.li/web/webtest"
@@ -48,12 +47,12 @@ func TestHandleListAndDeleteCredentials(t *testing.T) {
 	}
 
 	auth := &Authenticator{CredStore: credStore}
-	as := appsession.Auth{
-		LoggedInUserID: &userID,
-		ExpiresAt:      time.Now().Add(time.Hour),
+	as := loginState{
+		UserID:    userID,
+		ExpiresAt: time.Now().Add(time.Hour),
 	}
 
-	req, _ := requestWithSession(t, "GET", "/api/credentials", appsession.Data{Auth: as})
+	req := requestWithLogin(t, "GET", "/api/credentials", as)
 	rw := webtest.NewResponse()
 	if err := auth.HandleListCredentials(req.RawRequest().Context(), rw, req); err != nil {
 		t.Fatal(err)
@@ -76,7 +75,7 @@ func TestHandleListAndDeleteCredentials(t *testing.T) {
 		t.Fatalf("want legacy second, got %+v", listed.Credentials[1])
 	}
 
-	delReq, _ := requestWithSession(t, "DELETE", "/api/credentials/"+otherPasskeyID.String(), appsession.Data{Auth: as})
+	delReq := requestWithLogin(t, "DELETE", "/api/credentials/"+otherPasskeyID.String(), as)
 	delRW := webtest.NewResponse()
 	err = auth.HandleDeleteCredential(delReq.RawRequest().Context(), delRW, delReq)
 	var httpErr httperror.HTTPError
@@ -84,7 +83,7 @@ func TestHandleListAndDeleteCredentials(t *testing.T) {
 		t.Fatalf("delete other user's passkey: %v", err)
 	}
 
-	delReq, _ = requestWithSession(t, "DELETE", "/api/credentials/"+passkeyID.String(), appsession.Data{Auth: as})
+	delReq = requestWithLogin(t, "DELETE", "/api/credentials/"+passkeyID.String(), as)
 	delRW = webtest.NewResponse()
 	if err := auth.HandleDeleteCredential(delReq.RawRequest().Context(), delRW, delReq); err != nil {
 		t.Fatal(err)
@@ -93,7 +92,7 @@ func TestHandleListAndDeleteCredentials(t *testing.T) {
 		t.Fatalf("delete status %d, want %d", delRW.Result().StatusCode, http.StatusNoContent)
 	}
 
-	req, _ = requestWithSession(t, "GET", "/api/credentials", appsession.Data{Auth: as})
+	req = requestWithLogin(t, "GET", "/api/credentials", as)
 	rw = webtest.NewResponse()
 	if err := auth.HandleListCredentials(req.RawRequest().Context(), rw, req); err != nil {
 		t.Fatal(err)

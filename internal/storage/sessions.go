@@ -6,38 +6,34 @@ import (
 	"log/slog"
 	"time"
 
-	"lds.li/session/sqlkv"
+	"lds.li/session/sqlstore"
 )
 
 const sessionTableName = "sessions"
 
-// NewSessionKV returns a SQL-backed session store using the shared SQLite database.
-func NewSessionKV(sqlDB *sql.DB) (*sqlkv.SqlKV, error) {
-	kv, err := sqlkv.New(sqlDB, &sqlkv.Opts{
-		Dialect:   sqlkv.SQLite,
+// NewSessionStore returns a SQL-backed session store using the shared SQLite database.
+func NewSessionStore(sqlDB *sql.DB) (*sqlstore.Store, error) {
+	return sqlstore.New(sqlDB, &sqlstore.Opts{
+		Dialect:   sqlstore.SQLite,
 		TableName: sessionTableName,
 	})
-	if err != nil {
-		return nil, err
-	}
-	return kv, nil
 }
 
 // SessionGarbageCollector returns a run.Group-compatible worker that periodically
 // garbage-collects expired sessions.
-func SessionGarbageCollector(kv *sqlkv.SqlKV, interval time.Duration) (execute func() error, interrupt func(error)) {
+func SessionGarbageCollector(store *sqlstore.Store, interval time.Duration) (execute func() error, interrupt func(error)) {
 	stopCh := make(chan struct{})
 
 	return func() error {
 			ticker := time.NewTicker(interval)
 			defer ticker.Stop()
 
-			runSessionGC(kv)
+			runSessionGC(store)
 
 			for {
 				select {
 				case <-ticker.C:
-					runSessionGC(kv)
+					runSessionGC(store)
 				case <-stopCh:
 					return nil
 				}
@@ -48,11 +44,11 @@ func SessionGarbageCollector(kv *sqlkv.SqlKV, interval time.Duration) (execute f
 		}
 }
 
-func runSessionGC(kv *sqlkv.SqlKV) {
+func runSessionGC(store *sqlstore.Store) {
 	log := slog.With("component", "session_garbage_collector")
 	log.Info("starting")
 
-	deleted, err := kv.GC(context.Background())
+	deleted, err := store.GC(context.Background())
 	if err != nil {
 		log.Error("garbage collect sessions", slog.String("error", err.Error()))
 	} else if deleted > 0 {

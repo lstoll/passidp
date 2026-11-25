@@ -30,8 +30,6 @@ github.com/dustin/go-humanize v1.0.1 h1:GzkhY7T5VNhEkwH0PVJgjz+fX1rhBrR7pRT3mDkp
 github.com/dustin/go-humanize v1.0.1/go.mod h1:Mu1zIs6XwVuF/gI1OepvI0qD18qycQx+mFykh5fBlto=
 github.com/fxamacker/cbor/v2 v2.9.0 h1:NpKPmjDBgUfBms6tr6JZkTHtfFGcMKsw3eGcmD/sapM=
 github.com/fxamacker/cbor/v2 v2.9.0/go.mod h1:vM4b+DJCtHn+zz7h3FFp/hDAI9WNWCsZj23V5ytsSxQ=
-github.com/go-jose/go-jose/v4 v4.1.7 h1:Nac/98uT5LPkfbiFuYa8ktf62a2VxwQ4xbq1GK8pV5E=
-github.com/go-jose/go-jose/v4 v4.1.7/go.mod h1:x4oUasVrzR7071A4TnHLGSPpNOm2a21K9Kf04k1rs08=
 github.com/go-jose/go-jose/v4 v4.1.8 h1:k38WifTutpGuqt6Imq9xW1OgCvnWFri0Nz7FnfiACM8=
 github.com/go-jose/go-jose/v4 v4.1.8/go.mod h1:x4oUasVrzR7071A4TnHLGSPpNOm2a21K9Kf04k1rs08=
 github.com/go-json-experiment/json v0.0.0-20250725192818-e39067aee2d2 h1:iizUGZ9pEquQS5jTGkh4AqeeHCMbfbjeb0zMt0aEFzs=
@@ -117,12 +115,10 @@ google.golang.org/protobuf v1.36.12 h1:pJOKDDOyeXErUroCihFAd5LQuwXBSpVnKGrj5o/fw
 google.golang.org/protobuf v1.36.12/go.mod h1:HTf+CrKn2C3g5S8VImy6tdcUvCska2kB7j23XfzDpco=
 lds.li/keyset v0.0.0-20260907140947-33aea7d06e15 h1:oHQpw035QUD6v+neK38K3wd0V/KIYNGmpJvk4ALaQ1w=
 lds.li/keyset v0.0.0-20260907140947-33aea7d06e15/go.mod h1:0HmQ35d4vSYou+QY1wJwH6yDHroDu5V6B6gsU5jDSEo=
-lds.li/oauth2ext v0.4.0 h1:8laCs7lRupupXU4AMoJ0bnGK52vYo46sU6+QCJEHNbk=
-lds.li/oauth2ext v0.4.0/go.mod h1:iyArE5GDA4kVVPuYUe4LdFQU4z08Uj5/F8v1XUSj0OA=
 lds.li/oauth2ext v0.4.1-0.20261108165134-b5308614ec1d h1:Qf/VntsxlXd+oKe9lvbJjB7RI09uWl78U+YRB7UErXc=
 lds.li/oauth2ext v0.4.1-0.20261108165134-b5308614ec1d/go.mod h1:u5ha1QJu6gzbGUw1ovQK+z204eT+G3cuS0GaP6VzvbQ=
-lds.li/session v1.0.0-alpha.1.0.20260905212820-725ca8449331 h1:VMD392aVnuwS1i3/dmuH7mYKQ6rX1L5b5xX9+1zdWrE=
-lds.li/session v1.0.0-alpha.1.0.20260905212820-725ca8449331/go.mod h1:2EgWZUepxO+SbASDevBYIR+0efOHH6KYXvMAsFDB7os=
+lds.li/session v1.0.0-alpha.1.0.20261125223831-2b6f5db2316e h1:PVEN1ukZVcePi8iG9tEi56HA0rTIXJMieCyVCfti8bc=
+lds.li/session v1.0.0-alpha.1.0.20261125223831-2b6f5db2316e/go.mod h1:n2cQVwdyXE8VJobO5R9OGJhNWyDUsjVhNSQ0J+M1m5o=
 lds.li/web v0.0.0-20260711155052-b5bda5b245fc h1:6BlX88yOPPqqfRVhrcuzHnmaCgFBygEaU/fJACcGSkI=
 lds.li/web v0.0.0-20260711155052-b5bda5b245fc/go.mod h1:833Kv0zkPDv5UWuLtGNQJV7QyhDzPuLkNBEqMi8eLsk=
 modernc.org/cc/v4 v4.29.2 h1:h6+9ciCnPKutf4I03CvheAvDLX7+IHlqR6Iy6J+cgd8=

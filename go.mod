@@ -19,7 +19,7 @@ require (
 	golang.org/x/time v0.15.0
 	lds.li/keyset v0.0.0-20260907140947-33aea7d06e15
 	lds.li/oauth2ext v0.4.1-0.20261108165134-b5308614ec1d
-	lds.li/session v1.0.0-alpha.1.0.20260905212820-725ca8449331
+	lds.li/session v1.0.0-alpha.1.0.20261125223831-2b6f5db2316e
 	lds.li/web v0.0.0-20260711155052-b5bda5b245fc
 	modernc.org/sqlite v1.58.0
 	sigs.k8s.io/yaml v1.6.0

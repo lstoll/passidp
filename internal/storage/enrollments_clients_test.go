@@ -69,7 +69,7 @@ func TestConsumePendingEnrollmentExpired(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create enrollment: %v", err)
 	}
-	if _, err := sqlDB.Exec(`UPDATE pending_enrollments SET expires_at = ? WHERE id = ?`, time.Now().Add(-time.Second), enrollment.ID); err != nil {
+	if _, err := sqlDB.Exec(`UPDATE pending_enrollments SET expires_at = ? WHERE id = ?`, time.Now().Add(-time.Second).UnixMicro(), enrollment.ID); err != nil {
 		t.Fatalf("backdate enrollment: %v", err)
 	}
 	if _, err := store.ConsumePendingEnrollment(enrollment.ID); err == nil || err.Error() != "enrollment expired" {
@@ -114,7 +114,7 @@ func TestEnrollmentStoreExpired(t *testing.T) {
 		t.Fatalf("create enrollment: %v", err)
 	}
 
-	_, err = sqlDB.Exec(`UPDATE pending_enrollments SET expires_at = ? WHERE id = ?`, time.Now().Add(-time.Second), enrollment.ID)
+	_, err = sqlDB.Exec(`UPDATE pending_enrollments SET expires_at = ? WHERE id = ?`, time.Now().Add(-time.Second).UnixMicro(), enrollment.ID)
 	if err != nil {
 		t.Fatalf("backdate enrollment: %v", err)
 	}

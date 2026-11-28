@@ -6,14 +6,13 @@ package dbsql
 
 import (
 	"database/sql"
-	"time"
 )
 
 type DynamicClient struct {
 	ID               string
 	Active           bool
-	ExpiresAt        time.Time
-	CreatedAt        time.Time
+	ExpiresAt        int64
+	CreatedAt        int64
 	ClientSecret     string
 	RegistrationBlob string
 }
@@ -56,6 +55,6 @@ type PendingEnrollment struct {
 	ID            string
 	UserID        string
 	EnrollmentKey string
-	CreatedAt     time.Time
-	ExpiresAt     sql.NullTime
+	CreatedAt     int64
+	ExpiresAt     int64
 }

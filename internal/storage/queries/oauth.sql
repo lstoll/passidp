@@ -65,14 +65,16 @@ WHERE g.user_id = sqlc.arg(user_id) AND rs.expires_at > sqlc.arg(active_at)
       OR sqlc.arg(after_grant_id) = '' OR rs.last_used_at < sqlc.arg(after_last_used))
 ORDER BY rs.last_used_at DESC, rs.grant_id ASC LIMIT sqlc.arg(max_rows);
 
--- name: InsertOAuthClientAssertion :execrows
+-- name: RecordOAuthClientAssertion :execrows
+-- Inserts the assertion ID, or reuses a record whose expiry passed but was not
+-- cleaned up yet. Zero rows affected means the assertion is a replay.
 INSERT INTO oauth2as_client_assertions (assertion_key, expires_at)
-VALUES (sqlc.arg(assertion_key), sqlc.arg(expires_at))
-ON CONFLICT(assertion_key) DO NOTHING;
-
--- name: ReuseExpiredOAuthClientAssertion :execrows
-UPDATE oauth2as_client_assertions SET expires_at = sqlc.arg(expires_at)
-WHERE assertion_key = sqlc.arg(assertion_key) AND expires_at <= sqlc.arg(cutoff);
+SELECT sqlc.arg(assertion_key), sqlc.arg(expires_at)
+WHERE NOT EXISTS (
+ SELECT 1 FROM oauth2as_client_assertions
+ WHERE oauth2as_client_assertions.assertion_key = sqlc.arg(assertion_key) AND oauth2as_client_assertions.expires_at > sqlc.arg(cutoff)
+)
+ON CONFLICT(assertion_key) DO UPDATE SET expires_at = excluded.expires_at;
 
 -- name: CleanupOAuthClientAssertions :execrows
 DELETE FROM oauth2as_client_assertions WHERE assertion_key IN (

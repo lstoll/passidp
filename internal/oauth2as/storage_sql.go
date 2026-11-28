@@ -178,12 +178,9 @@ func (s *Storage) listRefreshSessions(ctx context.Context, query storageRefreshS
 }
 
 func (s *Storage) cleanup(ctx context.Context, options CleanupOptions) (CleanupResult, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return CleanupResult{}, err
-	}
-	defer tx.Rollback()
-	q := dbsql.New(tx)
+	// Each bounded delete stands alone: removing expired rows in separate
+	// statements is safe, and More is only a hint to run again.
+	q := dbsql.New(s.db)
 	cutoff := options.Before.UnixMicro()
 	deleted := int64(0)
 	remaining := int64(options.Limit)
@@ -217,9 +214,6 @@ func (s *Storage) cleanup(ctx context.Context, options CleanupOptions) (CleanupR
 	}
 	more, err := q.HasExpiredOAuthRecords(ctx, cutoff)
 	if err != nil {
-		return CleanupResult{}, err
-	}
-	if err := tx.Commit(); err != nil {
 		return CleanupResult{}, err
 	}
 	return CleanupResult{Deleted: int(deleted), More: more}, nil

@@ -41,7 +41,7 @@ func TestDPoPReplayStoreExpiry(t *testing.T) {
 		t.Fatalf("first record: %v", err)
 	}
 
-	_, err := sqlDB.Exec(`UPDATE dpop_replay SET until = ?`, time.Now().Add(-time.Second))
+	_, err := sqlDB.Exec(`UPDATE dpop_replay SET until = ?`, time.Now().Add(-time.Second).UnixMicro())
 	if err != nil {
 		t.Fatalf("backdate replay record: %v", err)
 	}
@@ -58,7 +58,7 @@ func TestDPoPReplayStoreExpiry(t *testing.T) {
 		t.Fatalf("gc deleted %d still-valid records, want 0", deleted)
 	}
 
-	_, err = sqlDB.Exec(`UPDATE dpop_replay SET until = ?`, time.Now().Add(-time.Second))
+	_, err = sqlDB.Exec(`UPDATE dpop_replay SET until = ?`, time.Now().Add(-time.Second).UnixMicro())
 	if err != nil {
 		t.Fatalf("backdate replay record: %v", err)
 	}

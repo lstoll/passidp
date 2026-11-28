@@ -57,7 +57,7 @@ func (s *DynamicClientStore) CreateDynamicClient(ctx context.Context, id, client
 	}
 
 	err = s.queries.CreateDynamicClient(ctx, dbsql.CreateDynamicClientParams{
-		ID: id, Active: true, ExpiresAt: expiresAt, CreatedAt: time.Now(),
+		ID: id, Active: true, ExpiresAt: expiresAt.UnixMicro(), CreatedAt: time.Now().UnixMicro(),
 		ClientSecret: clientSecret, RegistrationBlob: registrationBlob,
 	})
 	return err
@@ -72,7 +72,7 @@ func (s *DynamicClientStore) DeactivateDynamicClient(ctx context.Context, id str
 }
 
 func (s *DynamicClientStore) ListActiveDynamicClients(ctx context.Context) ([]DynamicClient, error) {
-	rows, err := s.queries.ListActiveDynamicClients(ctx, time.Now())
+	rows, err := s.queries.ListActiveDynamicClients(ctx, time.Now().UnixMicro())
 	if err != nil {
 		return nil, fmt.Errorf("list active dynamic clients: %w", err)
 	}
@@ -84,7 +84,7 @@ func (s *DynamicClientStore) ListActiveDynamicClients(ctx context.Context) ([]Dy
 }
 
 func (s *DynamicClientStore) CleanupExpiredDynamicClients() (int, error) {
-	deleted, err := s.queries.CleanupExpiredDynamicClients(context.Background(), time.Now())
+	deleted, err := s.queries.CleanupExpiredDynamicClients(context.Background(), time.Now().UnixMicro())
 	if err != nil {
 		return 0, fmt.Errorf("delete expired dynamic clients: %w", err)
 	}
@@ -103,7 +103,7 @@ func (s *DynamicClientStore) getDynamicClientRow(ctx context.Context, id string)
 }
 
 func convertDynamicClient(row dbsql.DynamicClient) DynamicClient {
-	return DynamicClient{ID: row.ID, Active: row.Active, ExpiresAt: row.ExpiresAt,
-		CreatedAt: row.CreatedAt, ClientSecret: row.ClientSecret,
+	return DynamicClient{ID: row.ID, Active: row.Active, ExpiresAt: time.UnixMicro(row.ExpiresAt),
+		CreatedAt: time.UnixMicro(row.CreatedAt), ClientSecret: row.ClientSecret,
 		RegistrationBlob: json.RawMessage(row.RegistrationBlob)}
 }

@@ -6,43 +6,76 @@ import (
 	"time"
 
 	"lds.li/passidp/internal/oauth2as"
+	"lds.li/session/sqlstore"
 )
 
-// OAuth2GarbageCollector returns a run.Group-compatible worker that periodically
-// garbage-collects expired OAuth2 state.
-func OAuth2GarbageCollector(store *oauth2as.Storage, interval time.Duration) (execute func() error, interrupt func(error)) {
-	stopCh := make(chan struct{})
+// GarbageCollector removes expired state from the stores it is given. Nil
+// stores are skipped. Expiry is also enforced on read, so collection only
+// bounds storage growth and can safely run late.
+type GarbageCollector struct {
+	OAuth2         *oauth2as.Storage
+	Sessions       *sqlstore.Store
+	Enrollments    *EnrollmentStore
+	DynamicClients *DynamicClientStore
+	DPoPReplay     *DPoPReplayStore
+}
 
+// Collect runs one pass over every store, logging failures and continuing.
+// Hosts without a long-running process call it from a scheduler.
+func (c *GarbageCollector) Collect(ctx context.Context) {
+	if c.OAuth2 != nil {
+		runOAuth2GC(ctx, c.OAuth2)
+	}
+	if c.Sessions != nil {
+		report("sessions", func() (int, error) { return c.Sessions.GC(ctx) })
+	}
+	if c.Enrollments != nil {
+		report("pending enrollments", c.Enrollments.GarbageCollectPendingEnrollments)
+	}
+	if c.DynamicClients != nil {
+		report("dynamic clients", c.DynamicClients.CleanupExpiredDynamicClients)
+	}
+	if c.DPoPReplay != nil {
+		report("dpop replay records", c.DPoPReplay.GarbageCollectExpiredProofs)
+	}
+}
+
+// Run returns a run.Group actor that collects immediately and then every
+// interval until interrupted.
+func (c *GarbageCollector) Run(interval time.Duration) (execute func() error, interrupt func(error)) {
+	ctx, cancel := context.WithCancel(context.Background())
 	return func() error {
 			ticker := time.NewTicker(interval)
 			defer ticker.Stop()
-
-			runOAuth2GC(store)
-
 			for {
+				c.Collect(ctx)
 				select {
 				case <-ticker.C:
-					runOAuth2GC(store)
-				case <-stopCh:
+				case <-ctx.Done():
 					return nil
 				}
 			}
 		},
 		func(error) {
-			close(stopCh)
+			cancel()
 		}
 }
 
-func runOAuth2GC(store *oauth2as.Storage) {
-	log := slog.With("component", "oauth2_garbage_collector")
-	log.Info("starting")
+func report(what string, collect func() (int, error)) {
+	deleted, err := collect()
+	if err != nil {
+		slog.Error("garbage collect "+what, slog.String("error", err.Error()))
+	} else if deleted > 0 {
+		slog.Info("garbage collected "+what, slog.Int("deleted", deleted))
+	}
+}
 
-	ctx := context.Background()
+func runOAuth2GC(ctx context.Context, store *oauth2as.Storage) {
 	var deleted int
 	for {
 		result, err := store.Cleanup(ctx, oauth2as.CleanupOptions{})
 		if err != nil {
-			log.Error("garbage collect oauth2 state", slog.String("error", err.Error()))
+			slog.Error("garbage collect oauth2 state", slog.String("error", err.Error()))
 			return
 		}
 		deleted += result.Deleted
@@ -51,126 +84,6 @@ func runOAuth2GC(store *oauth2as.Storage) {
 		}
 	}
 	if deleted > 0 {
-		log.Info("garbage collected oauth2 state",
-			slog.Int("records_deleted", deleted))
+		slog.Info("garbage collected oauth2 state", slog.Int("records_deleted", deleted))
 	}
-
-	log.Info("finished garbage collection")
-}
-
-// EnrollmentGarbageCollector returns a run.Group-compatible worker that periodically
-// garbage-collects expired pending enrollments.
-func EnrollmentGarbageCollector(store *EnrollmentStore, interval time.Duration) (execute func() error, interrupt func(error)) {
-	stopCh := make(chan struct{})
-
-	return func() error {
-			ticker := time.NewTicker(interval)
-			defer ticker.Stop()
-
-			runEnrollmentGC(store)
-
-			for {
-				select {
-				case <-ticker.C:
-					runEnrollmentGC(store)
-				case <-stopCh:
-					return nil
-				}
-			}
-		},
-		func(error) {
-			close(stopCh)
-		}
-}
-
-func runEnrollmentGC(store *EnrollmentStore) {
-	log := slog.With("component", "enrollment_garbage_collector")
-	log.Info("starting")
-
-	deleted, err := store.GarbageCollectPendingEnrollments()
-	if err != nil {
-		log.Error("garbage collect pending enrollments", slog.String("error", err.Error()))
-	} else if deleted > 0 {
-		log.Info("garbage collected pending enrollments", slog.Int("deleted", deleted))
-	}
-
-	log.Info("finished garbage collection")
-}
-
-// DynamicClientGarbageCollector returns a run.Group-compatible worker that periodically
-// garbage-collects expired dynamic clients.
-func DynamicClientGarbageCollector(store *DynamicClientStore, interval time.Duration) (execute func() error, interrupt func(error)) {
-	stopCh := make(chan struct{})
-
-	return func() error {
-			ticker := time.NewTicker(interval)
-			defer ticker.Stop()
-
-			runDynamicClientGC(store)
-
-			for {
-				select {
-				case <-ticker.C:
-					runDynamicClientGC(store)
-				case <-stopCh:
-					return nil
-				}
-			}
-		},
-		func(error) {
-			close(stopCh)
-		}
-}
-
-func runDynamicClientGC(store *DynamicClientStore) {
-	log := slog.With("component", "dynamic_client_garbage_collector")
-	log.Info("starting")
-
-	deleted, err := store.CleanupExpiredDynamicClients()
-	if err != nil {
-		log.Error("garbage collect dynamic clients", slog.String("error", err.Error()))
-	} else if deleted > 0 {
-		log.Info("garbage collected dynamic clients", slog.Int("deleted", deleted))
-	}
-
-	log.Info("finished garbage collection")
-}
-
-// DPoPReplayGarbageCollector returns a run.Group-compatible worker that periodically
-// garbage-collects expired DPoP replay records.
-func DPoPReplayGarbageCollector(store *DPoPReplayStore, interval time.Duration) (execute func() error, interrupt func(error)) {
-	stopCh := make(chan struct{})
-
-	return func() error {
-			ticker := time.NewTicker(interval)
-			defer ticker.Stop()
-
-			runDPoPReplayGC(store)
-
-			for {
-				select {
-				case <-ticker.C:
-					runDPoPReplayGC(store)
-				case <-stopCh:
-					return nil
-				}
-			}
-		},
-		func(error) {
-			close(stopCh)
-		}
-}
-
-func runDPoPReplayGC(store *DPoPReplayStore) {
-	log := slog.With("component", "dpop_replay_garbage_collector")
-	log.Info("starting")
-
-	deleted, err := store.GarbageCollectExpiredProofs()
-	if err != nil {
-		log.Error("garbage collect dpop replay records", slog.String("error", err.Error()))
-	} else if deleted > 0 {
-		log.Info("garbage collected dpop replay records", slog.Int("deleted", deleted))
-	}
-
-	log.Info("finished garbage collection")
 }

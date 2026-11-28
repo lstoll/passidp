@@ -9,6 +9,7 @@ import (
 	"time"
 	"uuid"
 
+	"lds.li/keyset"
 	"lds.li/keyset/insecurecleartext"
 	"lds.li/keyset/memstore"
 	"lds.li/oauth2ext/jwt"
@@ -21,10 +22,11 @@ func TestKeysetSignerRoundTrip(t *testing.T) {
 
 	store := memstore.New(insecurecleartext.Keeper)
 	algorithms := config.SupportedSigningAlgorithms
-	signer, keys, authenticator, err := initKeysets(ctx, store, algorithms)
+	handles, err := initKeysets(ctx, store, algorithms)
 	if err != nil {
 		t.Fatal(err)
 	}
+	signer, keys, authenticator := handles.signer, handles.keys, handles.session
 	for _, algorithm := range algorithms {
 		if !signer.SupportsAlgorithm(algorithm) {
 			t.Fatalf("signer does not support %s", algorithm)
@@ -82,10 +84,11 @@ func TestOIDCHandlesReplaceAfterRotation(t *testing.T) {
 	t.Cleanup(cancel)
 
 	store := memstore.New(insecurecleartext.Keeper)
-	signer, keys, _, err := initKeysets(ctx, store, config.DefaultSigningAlgorithms)
+	handles, err := initKeysets(ctx, store, config.DefaultSigningAlgorithms)
 	if err != nil {
 		t.Fatal(err)
 	}
+	signer, keys := handles.signer, handles.keys
 
 	now := time.Now()
 	claims := map[string]any{
@@ -117,14 +120,7 @@ func TestOIDCHandlesReplaceAfterRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	nextSigner, nextKeys, err := loadOIDCHandles(ctx, store, config.DefaultSigningAlgorithms)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := keys.Replace(nextKeys); err != nil {
-		t.Fatal(err)
-	}
-	if err := signer.Replace(nextSigner); err != nil {
+	if err := handles.Maintain(ctx); err != nil {
 		t.Fatal(err)
 	}
 
@@ -148,15 +144,80 @@ func TestOIDCHandlesReplaceAfterRotation(t *testing.T) {
 	}
 }
 
+// A host woken rarely, such as by a scheduler, calls Maintain long after a
+// rotation was due. One call must promote the pending key, which was already
+// published, and keep the old primary verifiable.
+func TestMaintainCatchesUpAfterLongGap(t *testing.T) {
+	ctx := t.Context()
+	store := memstore.New(insecurecleartext.Keeper)
+	algs := []jwt.Algorithm{jwt.ES256}
+	handles, err := initKeysets(ctx, store, algs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	claims := map[string]any{"sub": "test", "iat": now.Unix(), "exp": now.Add(time.Hour).Unix()}
+	oldCompact, err := handles.signer.Sign(ctx, claims, jwt.SignOptions{Algorithm: jwt.ES256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	published := map[string]bool{}
+	ks, err := store.Get(ctx, keysetIDOIDCES256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range ks.Public().Keys {
+		published[key.ID] = true
+	}
+
+	registry, err := newKeysetRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := now.Add(7 * 24 * time.Hour)
+	handles.rotator, err = keyset.NewRotator(store, registry,
+		keyset.WithEnsure(map[string]string{keysetIDSessionMAC: typeSessionMAC, keysetIDOIDCES256: keysetIDOIDCES256}),
+		keyset.WithClock(func() time.Time { return later }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := handles.Maintain(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	newCompact, err := handles.signer.Sign(ctx, claims, jwt.SignOptions{Algorithm: jwt.ES256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newKID := jwtHeaderKID(t, newCompact)
+	if newKID == jwtHeaderKID(t, oldCompact) {
+		t.Fatal("expected a new signing key after a week")
+	}
+	if !published[newKID] {
+		t.Fatal("promoted a key that was not published before the gap")
+	}
+	verifier, err := jwt.NewVerifier(handles.keys, jwt.ValidationPolicy{
+		IgnoreIssuer: true, IgnoreAudiences: true, AllowedAlgorithms: []jwt.Algorithm{jwt.ES256},
+		Type: jwt.TypeAny, RequireIssuedAt: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifier.Verify(oldCompact); err != nil {
+		t.Fatalf("token from the old primary should still verify: %v", err)
+	}
+}
+
 func TestKeysetsOnlyProvisionEnabledAlgorithms(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 
 	store := memstore.New(insecurecleartext.Keeper)
-	signer, _, _, err := initKeysets(ctx, store, []jwt.Algorithm{jwt.ES256, jwt.MLDSA44})
+	handles, err := initKeysets(ctx, store, []jwt.Algorithm{jwt.ES256, jwt.MLDSA44})
 	if err != nil {
 		t.Fatal(err)
 	}
+	signer := handles.signer
 	if !signer.SupportsAlgorithm(jwt.MLDSA44) || !signer.SupportsAlgorithm(jwt.ES256) {
 		t.Fatal("signer should support the enabled algorithms")
 	}
@@ -204,10 +265,11 @@ func TestMLDSAJWKSRoundTrip(t *testing.T) {
 	t.Cleanup(cancel)
 
 	store := memstore.New(insecurecleartext.Keeper)
-	signer, keys, _, err := initKeysets(ctx, store, []jwt.Algorithm{jwt.ES256, jwt.MLDSA44})
+	handles, err := initKeysets(ctx, store, []jwt.Algorithm{jwt.ES256, jwt.MLDSA44})
 	if err != nil {
 		t.Fatal(err)
 	}
+	signer, keys := handles.signer, handles.keys
 	jwks, err := json.Marshal(keys)
 	if err != nil {
 		t.Fatal(err)

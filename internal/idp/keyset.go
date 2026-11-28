@@ -25,7 +25,9 @@ const (
 
 	typeSessionMAC = keysetIDSessionMAC
 
-	oidcKeyRefreshInterval = time.Minute
+	// keyMaintenanceInterval is how often a long-running server rotates keysets
+	// and reloads its signing keys.
+	keyMaintenanceInterval = 10 * time.Minute
 )
 
 var (
@@ -55,51 +57,102 @@ type oidcSigningKeyset struct {
 	new func(context.Context) (keyset.Material, error)
 }
 
+// keysetHandles are the loaded keysets plus the rotator that keeps them current.
+type keysetHandles struct {
+	signer  *jwt.SigningKeySet
+	keys    *jwt.VerificationKeySet
+	session session.Authenticator
+
+	store   keyset.AdminStore
+	algs    []jwt.Algorithm
+	rotator *keyset.Rotator
+}
+
 // initKeysets provisions, rotates and loads a signing keyset for each of algs,
 // plus the session MAC keyset. Keysets for algorithms not in algs are left in
-// the store untouched, but are no longer rotated or published.
-func initKeysets(ctx context.Context, store keyset.AdminStore, algs []jwt.Algorithm) (*jwt.SigningKeySet, *jwt.VerificationKeySet, session.Authenticator, error) {
+// the store untouched, but are no longer rotated or published. Nothing runs in
+// the background; call Maintain periodically.
+func initKeysets(ctx context.Context, store keyset.AdminStore, algs []jwt.Algorithm) (*keysetHandles, error) {
 	if len(algs) == 0 {
-		return nil, nil, nil, fmt.Errorf("at least one signing algorithm is required")
+		return nil, fmt.Errorf("at least one signing algorithm is required")
 	}
 	registry, err := newKeysetRegistry()
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
 	ensure := map[string]string{keysetIDSessionMAC: typeSessionMAC}
 	for _, alg := range algs {
 		spec, ok := oidcSigningKeysets[alg]
 		if !ok {
-			return nil, nil, nil, fmt.Errorf("no signing keyset for algorithm %q", alg)
+			return nil, fmt.Errorf("no signing keyset for algorithm %q", alg)
 		}
 		ensure[spec.id] = spec.id
 	}
-	rotator, err := keyset.NewRotator(store, registry,
-		keyset.WithInterval(10*time.Minute),
-		keyset.WithEnsure(ensure),
-	)
+	rotator, err := keyset.NewRotator(store, registry, keyset.WithEnsure(ensure))
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("create keyset rotator: %w", err)
+		return nil, fmt.Errorf("create keyset rotator: %w", err)
 	}
 	if err := rotator.Once(ctx); err != nil {
-		return nil, nil, nil, fmt.Errorf("provision keysets: %w", err)
-	}
-	if err := rotator.Run(ctx); err != nil {
-		return nil, nil, nil, fmt.Errorf("start keyset rotator: %w", err)
+		return nil, fmt.Errorf("provision keysets: %w", err)
 	}
 
 	client, err := keyset.NewClient(store, keyset.WithTTL(5*time.Minute))
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("create keyset client: %w", err)
+		return nil, fmt.Errorf("create keyset client: %w", err)
 	}
 
 	signer, keys, err := loadOIDCHandles(ctx, store, algs)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
-	go refreshOIDCHandles(ctx, store, algs, signer, keys)
 
-	return signer, keys, &keysetSessionAuthenticator{client: client}, nil
+	return &keysetHandles{
+		signer: signer, keys: keys, session: &keysetSessionAuthenticator{client: client},
+		store: store, algs: algs, rotator: rotator,
+	}, nil
+}
+
+// Maintain runs one rotation pass and reloads the OIDC signing and
+// verification keys, so a promotion takes effect straight away. Rotation is
+// driven by key timestamps, so a late call does what an on-time one would
+// have: a key is never promoted before its propagation period has passed.
+func (h *keysetHandles) Maintain(ctx context.Context) error {
+	if err := h.rotator.Once(ctx); err != nil {
+		return fmt.Errorf("rotate keysets: %w", err)
+	}
+	nextSigner, nextKeys, err := loadOIDCHandles(ctx, h.store, h.algs)
+	if err != nil {
+		return fmt.Errorf("reload oauth signing keys: %w", err)
+	}
+	if err := h.keys.Replace(nextKeys); err != nil {
+		return fmt.Errorf("replace oauth verification keys: %w", err)
+	}
+	if err := h.signer.Replace(nextSigner); err != nil {
+		return fmt.Errorf("replace oauth signer: %w", err)
+	}
+	return nil
+}
+
+// Run returns a run.Group actor that calls Maintain every interval.
+func (h *keysetHandles) Run(interval time.Duration) (execute func() error, interrupt func(error)) {
+	ctx, cancel := context.WithCancel(context.Background())
+	return func() error {
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ticker.C:
+					if err := h.Maintain(ctx); err != nil {
+						slog.ErrorContext(ctx, "maintain keysets", slog.String("error", err.Error()))
+					}
+				case <-ctx.Done():
+					return nil
+				}
+			}
+		},
+		func(error) {
+			cancel()
+		}
 }
 
 func newKeysetRegistry() (*keyset.Registry, error) {
@@ -209,30 +262,6 @@ func loadOIDCHandles(ctx context.Context, store keyset.Store, algs []jwt.Algorit
 		return nil, nil, fmt.Errorf("create verification key set: %w", err)
 	}
 	return signer, keys, nil
-}
-
-func refreshOIDCHandles(ctx context.Context, store keyset.Store, algs []jwt.Algorithm, signer *jwt.SigningKeySet, keys *jwt.VerificationKeySet) {
-	ticker := time.NewTicker(oidcKeyRefreshInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			nextSigner, nextKeys, err := loadOIDCHandles(ctx, store, algs)
-			if err != nil {
-				slog.ErrorContext(ctx, "refresh oauth signing keys", slog.String("error", err.Error()))
-				continue
-			}
-			if err := keys.Replace(nextKeys); err != nil {
-				slog.ErrorContext(ctx, "replace oauth verification keys", slog.String("error", err.Error()))
-				continue
-			}
-			if err := signer.Replace(nextSigner); err != nil {
-				slog.ErrorContext(ctx, "replace oauth signer", slog.String("error", err.Error()))
-			}
-		}
-	}
 }
 
 func verificationKeyFromPublic(alg jwt.Algorithm, id string, der []byte) (jwt.VerificationKey, error) {

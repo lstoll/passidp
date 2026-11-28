@@ -78,11 +78,11 @@ func (c *ServeCmd) Run(ctx context.Context, config *config.Config, paths admincl
 	dynamicClientStore := storage.NewDynamicClientStore(sqlDB)
 	dpopReplayStore := storage.NewDPoPReplayStore(sqlDB)
 
-	g.Add(storage.OAuth2GarbageCollector(oauth2Store, 1*time.Hour))
-	g.Add(storage.SessionGarbageCollector(sessionStore, 1*time.Hour))
-	g.Add(storage.EnrollmentGarbageCollector(enrollmentStore, 1*time.Hour))
-	g.Add(storage.DynamicClientGarbageCollector(dynamicClientStore, 1*time.Hour))
-	g.Add(storage.DPoPReplayGarbageCollector(dpopReplayStore, 1*time.Hour))
+	gc := &storage.GarbageCollector{
+		OAuth2: oauth2Store, Sessions: sessionStore, Enrollments: enrollmentStore,
+		DynamicClients: dynamicClientStore, DPoPReplay: dpopReplayStore,
+	}
+	g.Add(gc.Run(1 * time.Hour))
 	g.Add(func() error {
 		<-ctx.Done()
 		return nil
@@ -178,16 +178,32 @@ func (c *ServeCmd) Run(ctx context.Context, config *config.Config, paths admincl
 	return nil
 }
 
-// NewIDP creates a new IDP server for the given params.
-func NewIDP(ctx context.Context, g *run.Group, cfg *config.Config, credStore *storage.CredentialFile, oauth2 *oauth2as.Storage, sessionStore session.Store, keysetStore keyset.AdminStore, enrollments *storage.EnrollmentStore, dpopReplay dpop.ReplayStore, issuerURL *url.URL, clients *clients.MultiClients) (http.Handler, error) {
+// IDP is the identity provider's HTTP handler.
+type IDP struct {
+	http.Handler
+	keysets *keysetHandles
+}
+
+// MaintainKeys runs one keyset rotation pass and reloads the signing keys.
+// NewIDP adds a loop that does this to its run.Group; hosts that do not run
+// the group, such as one woken by a scheduler, call this instead.
+func (i *IDP) MaintainKeys(ctx context.Context) error {
+	return i.keysets.Maintain(ctx)
+}
+
+// NewIDP creates a new IDP server for the given params. Background key
+// maintenance is added to g.
+func NewIDP(ctx context.Context, g *run.Group, cfg *config.Config, credStore *storage.CredentialFile, oauth2 *oauth2as.Storage, sessionStore session.Store, keysetStore keyset.AdminStore, enrollments *storage.EnrollmentStore, dpopReplay dpop.ReplayStore, issuerURL *url.URL, clients *clients.MultiClients) (*IDP, error) {
 	signingAlgs := cfg.SigningAlgorithms
 	if len(signingAlgs) == 0 {
 		signingAlgs = config.DefaultSigningAlgorithms
 	}
-	oidcSigner, oidcKeys, sessionMAC, err := initKeysets(ctx, keysetStore, signingAlgs)
+	keysets, err := initKeysets(ctx, keysetStore, signingAlgs)
 	if err != nil {
 		return nil, fmt.Errorf("initializing keysets: %w", err)
 	}
+	g.Add(keysets.Run(keyMaintenanceInterval))
+	oidcSigner, oidcKeys, sessionMAC := keysets.signer, keysets.keys, keysets.session
 
 	sessionOpts := session.ManagerOptions{
 		IdleTimeout:     cfg.SessionDuration.Duration(),
@@ -395,7 +411,7 @@ func NewIDP(ctx context.Context, g *run.Group, cfg *config.Config, credStore *st
 		addDBSCRoutes(websvr)
 	}
 
-	return websvr, nil
+	return &IDP{Handler: websvr, keysets: keysets}, nil
 }
 
 // addDBSCRoutes registers browser routes for DBSC so requests reach the session

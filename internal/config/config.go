@@ -75,6 +75,9 @@ type Config struct {
 	// Removing an algorithm stops publishing its keys immediately, so tokens
 	// already signed with it stop verifying.
 	SigningAlgorithms []jwt.Algorithm `json:"signingAlgorithms,omitempty"`
+	// JWKSMLDSAExcludedUserAgents lists exact User-Agent values that receive
+	// a JWKS without ML-DSA keys for compatibility with older verifiers.
+	JWKSMLDSAExcludedUserAgents []string `json:"jwksMLDSAExcludedUserAgents,omitempty"`
 	// DefaultIDTokenSigningAlg is used for clients that don't set
 	// idTokenSigningAlg. Defaults to ES256.
 	DefaultIDTokenSigningAlg jwt.Algorithm `json:"defaultIDTokenSigningAlg,omitempty"`

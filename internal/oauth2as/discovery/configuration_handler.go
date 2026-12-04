@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -30,10 +32,11 @@ var _ http.Handler = (*OIDCConfigurationHandler)(nil)
 // It should be mounted at `GET /.well-known/openid-configuration`, and `GET
 // /.well-known/jwks.json` (unless overridden)
 type OIDCConfigurationHandler struct {
-	metadata         representation
-	verificationKeys *jwt.VerificationKeySet
-	mux              *http.ServeMux
-	jwksMaxAge       time.Duration
+	metadata                    representation
+	verificationKeys            *jwt.VerificationKeySet
+	mux                         *http.ServeMux
+	jwksMaxAge                  time.Duration
+	jwksMLDSAExcludedUserAgents []string
 }
 
 // ConfigurationHandlerConfig configures an OIDCConfigurationHandler.
@@ -47,6 +50,9 @@ type ConfigurationHandlerConfig struct {
 	VerificationKeys *jwt.VerificationKeySet
 	MetadataMaxAge   time.Duration
 	JWKSMaxAge       time.Duration
+	// JWKSMLDSAExcludedUserAgents lists exact User-Agent values that receive
+	// a JWKS without ML-DSA keys.
+	JWKSMLDSAExcludedUserAgents []string
 }
 
 type representation struct {
@@ -142,10 +148,11 @@ func NewOIDCConfigurationHandler(config ConfigurationHandlerConfig) (*OIDCConfig
 	}
 
 	h := &OIDCConfigurationHandler{
-		metadata:         newRepresentation(metadataBytes, "application/json", metadataMaxAge),
-		verificationKeys: config.VerificationKeys,
-		mux:              http.NewServeMux(),
-		jwksMaxAge:       jwksMaxAge,
+		metadata:                    newRepresentation(metadataBytes, "application/json", metadataMaxAge),
+		verificationKeys:            config.VerificationKeys,
+		mux:                         http.NewServeMux(),
+		jwksMaxAge:                  jwksMaxAge,
+		jwksMLDSAExcludedUserAgents: slices.Clone(config.JWKSMLDSAExcludedUserAgents),
 	}
 
 	h.mux.HandleFunc("GET /.well-known/openid-configuration", h.serveConfig)
@@ -163,7 +170,13 @@ func (h *OIDCConfigurationHandler) serveConfig(w http.ResponseWriter, req *http.
 }
 
 func (h *OIDCConfigurationHandler) serveKeys(w http.ResponseWriter, req *http.Request) {
+	if len(h.jwksMLDSAExcludedUserAgents) > 0 {
+		w.Header().Add("Vary", "User-Agent")
+	}
 	jwks, err := h.verificationKeys.JWKS()
+	if err == nil && slices.Contains(h.jwksMLDSAExcludedUserAgents, req.UserAgent()) {
+		jwks, err = excludeMLDSAKeys(jwks)
+	}
 	if err != nil {
 		slog.ErrorContext(req.Context(), "getting jwks", "err", err.Error())
 		w.Header().Set("Cache-Control", "no-store")
@@ -171,6 +184,34 @@ func (h *OIDCConfigurationHandler) serveKeys(w http.ResponseWriter, req *http.Re
 		return
 	}
 	serveRepresentation(w, req, newRepresentation(jwks, "application/jwk-set+json", h.jwksMaxAge))
+}
+
+func excludeMLDSAKeys(jwks []byte) ([]byte, error) {
+	var set struct {
+		Keys []json.RawMessage `json:"keys"`
+	}
+	if err := json.Unmarshal(jwks, &set); err != nil {
+		return nil, err
+	}
+	kept := set.Keys[:0]
+	for _, raw := range set.Keys {
+		var key struct {
+			Algorithm jwt.Algorithm `json:"alg"`
+		}
+		if err := json.Unmarshal(raw, &key); err != nil {
+			return nil, err
+		}
+		switch key.Algorithm {
+		case jwt.MLDSA44, jwt.MLDSA65, jwt.MLDSA87:
+			continue
+		}
+		kept = append(kept, raw)
+	}
+	if len(kept) == len(set.Keys) {
+		return jwks, nil
+	}
+	set.Keys = kept
+	return json.Marshal(set)
 }
 
 func newRepresentation(body []byte, contentType string, maxAge time.Duration) representation {

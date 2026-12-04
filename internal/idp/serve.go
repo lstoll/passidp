@@ -379,8 +379,9 @@ func NewIDP(ctx context.Context, g *run.Group, cfg *config.Config, credStore *st
 	pmd.DPoPSigningAlgValuesSupported = algorithmNames(oauth2as.DPoPAlgorithms)
 
 	disco, err := discovery.NewOIDCConfigurationHandler(discovery.ConfigurationHandlerConfig{
-		Metadata:         pmd,
-		VerificationKeys: oidcKeys,
+		Metadata:                    pmd,
+		VerificationKeys:            oidcKeys,
+		JWKSMLDSAExcludedUserAgents: cfg.JWKSMLDSAExcludedUserAgents,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create oidc configuration handler: %w", err)

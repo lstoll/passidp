@@ -21,11 +21,11 @@ import (
 
 func newPQServer(t *testing.T, enabled []jwt.Algorithm, client Client) *Server {
 	t.Helper()
-	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	ecKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ecIdentity, err := jwt.NewSigningIdentity(ecKey, jwt.ES256, "")
+	ecIdentity, err := jwt.NewSigningIdentity(ecKey, jwt.ES384, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func compactAlg(t *testing.T, compact string) string {
 }
 
 func TestPerClientMLDSATokens(t *testing.T) {
-	s := newPQServer(t, []jwt.Algorithm{jwt.ES256, jwt.MLDSA44}, Client{
+	s := newPQServer(t, []jwt.Algorithm{jwt.ES384, jwt.MLDSA44}, Client{
 		IDTokenSigningAlgorithm:     jwt.MLDSA44,
 		AccessTokenSigningAlgorithm: jwt.MLDSA44,
 	})
@@ -136,7 +136,7 @@ func TestPerClientMLDSATokens(t *testing.T) {
 }
 
 func TestDefaultAccessTokenAlgIndependentOfIDToken(t *testing.T) {
-	s := newPQServer(t, []jwt.Algorithm{jwt.ES256, jwt.MLDSA44}, Client{
+	s := newPQServer(t, []jwt.Algorithm{jwt.ES384, jwt.MLDSA44}, Client{
 		IDTokenSigningAlgorithm: jwt.MLDSA44,
 	})
 	code := newOpenIDCodeGrant(t, s.config.Storage)
@@ -144,14 +144,14 @@ func TestDefaultAccessTokenAlgIndependentOfIDToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("exchange: %v", err)
 	}
-	if got := compactAlg(t, resp.AccessToken); got != string(jwt.ES256) {
-		t.Errorf("access token alg = %s, want ES256 default", got)
+	if got := compactAlg(t, resp.AccessToken); got != string(jwt.ES384) {
+		t.Errorf("access token alg = %s, want ES384 default", got)
 	}
 }
 
 func TestClientSigningAlgMustBeEnabled(t *testing.T) {
 	// The signer has an ML-DSA-44 key, but the algorithm isn't enabled.
-	s := newPQServer(t, []jwt.Algorithm{jwt.ES256}, Client{
+	s := newPQServer(t, []jwt.Algorithm{jwt.ES384}, Client{
 		AccessTokenSigningAlgorithm: jwt.MLDSA44,
 	})
 	code := newOpenIDCodeGrant(t, s.config.Storage)

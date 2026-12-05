@@ -178,13 +178,13 @@ func TestDynamicClients_validateClientRegistration(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name: "valid ES256 signing algorithm",
+			name: "valid ES384 signing algorithm",
 			req: oidcclientreg.ClientRegistrationRequest{
 				RedirectURIs:             []string{"https://example.com/callback"},
 				GrantTypes:               []string{"authorization_code"},
 				ResponseTypes:            []string{"code"},
 				ApplicationType:          "web",
-				IDTokenSignedResponseAlg: "ES256",
+				IDTokenSignedResponseAlg: "ES384",
 			},
 			wantErr: false,
 		},
@@ -395,16 +395,16 @@ func TestDynamicClients_Client(t *testing.T) {
 		t.Errorf("expected RS256, got %q", c.IDTokenSigningAlgorithm)
 	}
 
-	// Test with valid dynamic client - explicit ES256 algorithm
-	reqES256 := defaultTestClientRequest()
-	reqES256.IDTokenSignedResponseAlg = "ES256"
-	clientIDES256 := "dc.test-opts-es256"
-	createTestDynamicClient(t, db, clientIDES256, reqES256)
+	// Test with valid dynamic client - explicit ES384 algorithm
+	reqES384 := defaultTestClientRequest()
+	reqES384.IDTokenSignedResponseAlg = "ES384"
+	clientIDES384 := "dc.test-opts-es384"
+	createTestDynamicClient(t, db, clientIDES384, reqES384)
 
-	if c, err := dc.Client(context.Background(), clientIDES256); err != nil || c == nil {
-		t.Fatalf("failed to get ES256 client: %v, %v", c, err)
-	} else if c.IDTokenSigningAlgorithm != jwt.ES256 {
-		t.Errorf("expected ES256, got %q", c.IDTokenSigningAlgorithm)
+	if c, err := dc.Client(context.Background(), clientIDES384); err != nil || c == nil {
+		t.Fatalf("failed to get ES384 client: %v, %v", c, err)
+	} else if c.IDTokenSigningAlgorithm != jwt.ES384 {
+		t.Errorf("expected ES384, got %q", c.IDTokenSigningAlgorithm)
 	}
 
 	// Test with invalid stored dynamic client algorithm.
@@ -421,7 +421,7 @@ func TestDynamicClients_Client(t *testing.T) {
 func TestDynamicClientsSigningAlgorithms(t *testing.T) {
 	db := setupTestDB(t)
 
-	enabled := &DynamicClients{DB: db, SigningAlgorithms: []jwt.Algorithm{jwt.ES256, jwt.MLDSA44}}
+	enabled := &DynamicClients{DB: db, SigningAlgorithms: []jwt.Algorithm{jwt.ES384, jwt.MLDSA44}}
 	req := defaultTestClientRequest()
 	req.IDTokenSignedResponseAlg = "ML-DSA-44"
 	if err := enabled.validateClientRegistration(&req); err != nil {

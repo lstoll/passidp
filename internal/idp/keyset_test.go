@@ -99,24 +99,24 @@ func TestOIDCHandlesReplaceAfterRotation(t *testing.T) {
 	policy := jwt.ValidationPolicy{
 		IgnoreIssuer:      true,
 		IgnoreAudiences:   true,
-		AllowedAlgorithms: []jwt.Algorithm{jwt.ES256},
+		AllowedAlgorithms: []jwt.Algorithm{jwt.ES384},
 		Type:              jwt.TypeAny,
 		RequireIssuedAt:   true,
 	}
-	oldCompact, err := signer.Sign(ctx, claims, jwt.SignOptions{Algorithm: jwt.ES256})
+	oldCompact, err := signer.Sign(ctx, claims, jwt.SignOptions{Algorithm: jwt.ES384})
 	if err != nil {
 		t.Fatal(err)
 	}
 	oldKID := jwtHeaderKID(t, oldCompact)
 
-	ks, rev, err := store.Read(ctx, keysetIDOIDCES256)
+	ks, rev, err := store.Read(ctx, keysetIDOIDCES384)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ks.Rotate(ctx, now.Add(25*time.Hour), newES256Material); err != nil {
+	if _, err := ks.Rotate(ctx, now.Add(25*time.Hour), oidcSigningKeysets[jwt.ES384].new); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Write(ctx, keysetIDOIDCES256, ks, rev); err != nil {
+	if err := store.Write(ctx, keysetIDOIDCES384, ks, rev); err != nil {
 		t.Fatal(err)
 	}
 
@@ -132,7 +132,7 @@ func TestOIDCHandlesReplaceAfterRotation(t *testing.T) {
 		t.Fatalf("old token should still verify after rotation: %v", err)
 	}
 
-	newCompact, err := signer.Sign(ctx, claims, jwt.SignOptions{Algorithm: jwt.ES256})
+	newCompact, err := signer.Sign(ctx, claims, jwt.SignOptions{Algorithm: jwt.ES384})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,19 +150,19 @@ func TestOIDCHandlesReplaceAfterRotation(t *testing.T) {
 func TestMaintainCatchesUpAfterLongGap(t *testing.T) {
 	ctx := t.Context()
 	store := memstore.New(insecurecleartext.Keeper)
-	algs := []jwt.Algorithm{jwt.ES256}
+	algs := []jwt.Algorithm{jwt.ES384}
 	handles, err := initKeysets(ctx, store, algs)
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
 	claims := map[string]any{"sub": "test", "iat": now.Unix(), "exp": now.Add(time.Hour).Unix()}
-	oldCompact, err := handles.signer.Sign(ctx, claims, jwt.SignOptions{Algorithm: jwt.ES256})
+	oldCompact, err := handles.signer.Sign(ctx, claims, jwt.SignOptions{Algorithm: jwt.ES384})
 	if err != nil {
 		t.Fatal(err)
 	}
 	published := map[string]bool{}
-	ks, err := store.Get(ctx, keysetIDOIDCES256)
+	ks, err := store.Get(ctx, keysetIDOIDCES384)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func TestMaintainCatchesUpAfterLongGap(t *testing.T) {
 	}
 	later := now.Add(7 * 24 * time.Hour)
 	handles.rotator, err = keyset.NewRotator(store, registry,
-		keyset.WithEnsure(map[string]string{keysetIDSessionMAC: typeSessionMAC, keysetIDOIDCES256: keysetIDOIDCES256}),
+		keyset.WithEnsure(map[string]string{keysetIDSessionMAC: typeSessionMAC, keysetIDOIDCES384: keysetIDOIDCES384}),
 		keyset.WithClock(func() time.Time { return later }))
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +185,7 @@ func TestMaintainCatchesUpAfterLongGap(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	newCompact, err := handles.signer.Sign(ctx, claims, jwt.SignOptions{Algorithm: jwt.ES256})
+	newCompact, err := handles.signer.Sign(ctx, claims, jwt.SignOptions{Algorithm: jwt.ES384})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestMaintainCatchesUpAfterLongGap(t *testing.T) {
 		t.Fatal("promoted a key that was not published before the gap")
 	}
 	verifier, err := jwt.NewVerifier(handles.keys, jwt.ValidationPolicy{
-		IgnoreIssuer: true, IgnoreAudiences: true, AllowedAlgorithms: []jwt.Algorithm{jwt.ES256},
+		IgnoreIssuer: true, IgnoreAudiences: true, AllowedAlgorithms: []jwt.Algorithm{jwt.ES384},
 		Type: jwt.TypeAny, RequireIssuedAt: true,
 	})
 	if err != nil {

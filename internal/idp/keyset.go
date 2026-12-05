@@ -21,6 +21,7 @@ import (
 const (
 	keysetIDOIDCRS256  = "oidc-rs256"
 	keysetIDOIDCES256  = "oidc-es256"
+	keysetIDOIDCES384  = "oidc-es384"
 	keysetIDSessionMAC = "session-mac"
 
 	typeSessionMAC = keysetIDSessionMAC
@@ -44,7 +45,8 @@ var (
 	// oidcSigningKeysets maps each supported token signing algorithm to its
 	// keyset. The keyset ID doubles as its type name.
 	oidcSigningKeysets = map[jwt.Algorithm]oidcSigningKeyset{
-		jwt.ES256:   {id: keysetIDOIDCES256, new: newES256Material},
+		jwt.ES256:   {id: keysetIDOIDCES256, new: newECDSAMaterial(elliptic.P256())},
+		jwt.ES384:   {id: keysetIDOIDCES384, new: newECDSAMaterial(elliptic.P384())},
 		jwt.RS256:   {id: keysetIDOIDCRS256, new: newRS256Material},
 		jwt.MLDSA44: {id: "oidc-ml-dsa-44", new: newMLDSAMaterial(mldsa.MLDSA44())},
 		jwt.MLDSA65: {id: "oidc-ml-dsa-65", new: newMLDSAMaterial(mldsa.MLDSA65())},
@@ -169,12 +171,14 @@ func newKeysetRegistry() (*keyset.Registry, error) {
 	return registry, nil
 }
 
-func newES256Material(context.Context) (keyset.Material, error) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return keyset.Material{}, err
+func newECDSAMaterial(curve elliptic.Curve) func(context.Context) (keyset.Material, error) {
+	return func(context.Context) (keyset.Material, error) {
+		key, err := ecdsa.GenerateKey(curve, rand.Reader)
+		if err != nil {
+			return keyset.Material{}, err
+		}
+		return marshalSigningMaterial(key, &key.PublicKey)
 	}
-	return marshalSigningMaterial(key, &key.PublicKey)
 }
 
 func newRS256Material(context.Context) (keyset.Material, error) {

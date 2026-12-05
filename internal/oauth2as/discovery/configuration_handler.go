@@ -72,7 +72,7 @@ func DefaultCoreMetadata(issuer string) *provider.OIDCProviderMetadata {
 			"code",
 		},
 		SubjectTypesSupported:            []string{"public"},
-		IDTokenSigningAlgValuesSupported: []string{"ES256", "RS256"},
+		IDTokenSigningAlgValuesSupported: []string{"ES384", "RS256"},
 		GrantTypesSupported:              []string{"authorization_code", "refresh_token"},
 		CodeChallengeMethodsSupported:    []provider.CodeChallengeMethod{provider.CodeChallengeMethodS256},
 		TokenEndpointAuthMethodsSupported: []string{
@@ -81,7 +81,7 @@ func DefaultCoreMetadata(issuer string) *provider.OIDCProviderMetadata {
 			"client_secret_post",
 			"private_key_jwt",
 		},
-		TokenEndpointAuthSigningAlgValuesSupported: []string{"ES256", "RS256"},
+		TokenEndpointAuthSigningAlgValuesSupported: []string{"ES384", "ES256", "RS256"},
 		JWKSURI: issuer + "/.well-known/jwks.json",
 	}
 }

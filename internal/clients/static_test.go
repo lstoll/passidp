@@ -88,7 +88,7 @@ func TestStaticClients_Client(t *testing.T) {
 }
 
 func TestNewStaticClientsPrivateKeyJWT(t *testing.T) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestNewStaticClientsPrivateKeyJWT(t *testing.T) {
 }
 
 func TestRemoteJWKSLoadsInBackground(t *testing.T) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ func TestNewStaticClientsRejectsMalformedOrDuplicateKeys(t *testing.T) {
 		t.Fatal("expected malformed PEM to be rejected")
 	}
 
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

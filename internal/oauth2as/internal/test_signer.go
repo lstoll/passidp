@@ -13,13 +13,17 @@ import (
 func NewTestSigner(t testing.TB, algorithms ...jwt.Algorithm) jwt.Signer {
 	t.Helper()
 	if len(algorithms) == 0 {
-		algorithms = []jwt.Algorithm{jwt.ES256}
+		algorithms = []jwt.Algorithm{jwt.ES384}
 	}
 	identities := make([]*jwt.SigningIdentity, 0, len(algorithms))
 	for _, algorithm := range algorithms {
 		switch algorithm {
-		case jwt.ES256:
-			key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		case jwt.ES256, jwt.ES384:
+			curve := elliptic.P256()
+			if algorithm == jwt.ES384 {
+				curve = elliptic.P384()
+			}
+			key, err := ecdsa.GenerateKey(curve, rand.Reader)
 			if err != nil {
 				t.Fatal(err)
 			}

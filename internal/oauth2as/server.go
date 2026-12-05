@@ -48,12 +48,12 @@ type Config struct {
 	// are accepted at UserInfo. Defaults to the two default algorithms below.
 	SigningAlgorithms []jwt.Algorithm
 	// DefaultIDTokenSigningAlgorithm is used unless a trusted per-client option
-	// selects another supported algorithm. Defaults to ES256.
+	// selects another supported algorithm. Defaults to ES384.
 	DefaultIDTokenSigningAlgorithm jwt.Algorithm
 	// DefaultAccessTokenSigningAlgorithm is used unless the client's
 	// AccessTokenSigningAlgorithm is set. Access tokens are verified by
 	// resource servers, so that override must only come from operator
-	// configuration, never from dynamic registration. Defaults to ES256.
+	// configuration, never from dynamic registration. Defaults to ES384.
 	DefaultAccessTokenSigningAlgorithm jwt.Algorithm
 
 	// DPoPVerifier is used for verifying DPoP proofs on token and UserInfo
@@ -112,7 +112,7 @@ type Server struct {
 
 func (s *Server) defaultIDTokenSigningAlgorithm() jwt.Algorithm {
 	if s.config.DefaultIDTokenSigningAlgorithm == "" {
-		return jwt.ES256
+		return jwt.ES384
 	}
 	return s.config.DefaultIDTokenSigningAlgorithm
 }
@@ -131,7 +131,7 @@ func (s *Server) signingAlgorithms() []jwt.Algorithm {
 
 func (s *Server) defaultAccessTokenSigningAlgorithm() jwt.Algorithm {
 	if s.config.DefaultAccessTokenSigningAlgorithm == "" {
-		return jwt.ES256
+		return jwt.ES384
 	}
 	return s.config.DefaultAccessTokenSigningAlgorithm
 }
@@ -160,10 +160,10 @@ func NewServer(c Config) (*Server, error) {
 		return nil, fmt.Errorf("verification keys are required")
 	}
 	if c.DefaultIDTokenSigningAlgorithm == "" {
-		c.DefaultIDTokenSigningAlgorithm = jwt.ES256
+		c.DefaultIDTokenSigningAlgorithm = jwt.ES384
 	}
 	if c.DefaultAccessTokenSigningAlgorithm == "" {
-		c.DefaultAccessTokenSigningAlgorithm = jwt.ES256
+		c.DefaultAccessTokenSigningAlgorithm = jwt.ES384
 	}
 	if len(c.SigningAlgorithms) == 0 {
 		c.SigningAlgorithms = []jwt.Algorithm{c.DefaultIDTokenSigningAlgorithm}

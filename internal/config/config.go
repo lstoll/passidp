@@ -25,12 +25,12 @@ import (
 // SupportedSigningAlgorithms are the token signing algorithms this issuer can
 // keep keys for.
 var SupportedSigningAlgorithms = []jwt.Algorithm{
-	jwt.ES256, jwt.RS256, jwt.MLDSA44, jwt.MLDSA65, jwt.MLDSA87,
+	jwt.ES384, jwt.ES256, jwt.RS256, jwt.MLDSA44, jwt.MLDSA65, jwt.MLDSA87,
 }
 
 // DefaultSigningAlgorithms are used when Config.SigningAlgorithms is unset.
 // RS256 is mandatory to implement for OpenID Providers.
-var DefaultSigningAlgorithms = []jwt.Algorithm{jwt.ES256, jwt.RS256}
+var DefaultSigningAlgorithms = []jwt.Algorithm{jwt.ES384, jwt.RS256}
 
 type Config struct {
 	// Issuer is the issuer URL for this config.
@@ -79,10 +79,10 @@ type Config struct {
 	// a JWKS without ML-DSA keys for compatibility with older verifiers.
 	JWKSMLDSAExcludedUserAgents []string `json:"jwksMLDSAExcludedUserAgents,omitempty"`
 	// DefaultIDTokenSigningAlg is used for clients that don't set
-	// idTokenSigningAlg. Defaults to ES256.
+	// idTokenSigningAlg. Defaults to the first of SigningAlgorithms.
 	DefaultIDTokenSigningAlg jwt.Algorithm `json:"defaultIDTokenSigningAlg,omitempty"`
 	// DefaultAccessTokenSigningAlg is used for clients that don't set
-	// accessTokenSigningAlg. Defaults to ES256.
+	// accessTokenSigningAlg. Defaults to the first of SigningAlgorithms.
 	DefaultAccessTokenSigningAlg jwt.Algorithm `json:"defaultAccessTokenSigningAlg,omitempty"`
 
 	// Serving contains configuration for serving the OIDC server.
@@ -146,10 +146,10 @@ func (c *Config) SetDefaults() error {
 		c.SigningAlgorithms = slices.Clone(DefaultSigningAlgorithms)
 	}
 	if c.DefaultIDTokenSigningAlg == "" {
-		c.DefaultIDTokenSigningAlg = jwt.ES256
+		c.DefaultIDTokenSigningAlg = c.SigningAlgorithms[0]
 	}
 	if c.DefaultAccessTokenSigningAlg == "" {
-		c.DefaultAccessTokenSigningAlg = jwt.ES256
+		c.DefaultAccessTokenSigningAlg = c.SigningAlgorithms[0]
 	}
 
 	if c.SessionDuration == 0 {

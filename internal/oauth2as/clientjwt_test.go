@@ -23,11 +23,11 @@ func TestJWTClientTokenAuth(t *testing.T) {
 		tokenURL = "https://issuer.example/token"
 		clientID = "jwt-client"
 	)
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	clientSigner, err := jwt.NewSigningIdentity(key, jwt.ES256, "client-key")
+	clientSigner, err := jwt.NewSigningIdentity(key, jwt.ES384, "client-key")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestJWTClientTokenAuth(t *testing.T) {
 
 	t.Run("code exchange", func(t *testing.T) {
 		code := jwtClientCodeGrant(t, server.config.Storage)
-		assertion, err := clientjwt.Sign(t.Context(), clientSigner, clientjwt.SignOptions{ClientID: clientID, Audience: tokenURL, Algorithm: jwt.ES256})
+		assertion, err := clientjwt.Sign(t.Context(), clientSigner, clientjwt.SignOptions{ClientID: clientID, Audience: tokenURL, Algorithm: jwt.ES384})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -89,7 +89,7 @@ func TestJWTClientTokenAuth(t *testing.T) {
 
 	t.Run("refresh", func(t *testing.T) {
 		refresh := jwtClientRefreshGrant(t, server.config.Storage, clientID)
-		assertion, err := clientjwt.Sign(t.Context(), clientSigner, clientjwt.SignOptions{ClientID: clientID, Audience: tokenURL, Algorithm: jwt.ES256})
+		assertion, err := clientjwt.Sign(t.Context(), clientSigner, clientjwt.SignOptions{ClientID: clientID, Audience: tokenURL, Algorithm: jwt.ES384})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -110,7 +110,7 @@ func TestJWTClientTokenAuth(t *testing.T) {
 
 	t.Run("client id may be omitted", func(t *testing.T) {
 		code := jwtClientCodeGrant(t, server.config.Storage)
-		assertion, err := clientjwt.Sign(t.Context(), clientSigner, clientjwt.SignOptions{ClientID: clientID, Audience: tokenURL, Algorithm: jwt.ES256})
+		assertion, err := clientjwt.Sign(t.Context(), clientSigner, clientjwt.SignOptions{ClientID: clientID, Audience: tokenURL, Algorithm: jwt.ES384})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -133,7 +133,7 @@ func TestJWTClientTokenAuth(t *testing.T) {
 		assertion, err := clientjwt.Sign(t.Context(), clientSigner, clientjwt.SignOptions{
 			ClientID:  clientID,
 			Audience:  tokenURL,
-			Algorithm: jwt.ES256,
+			Algorithm: jwt.ES384,
 			JWTID:     "replayed-assertion",
 		})
 		if err != nil {
@@ -158,7 +158,7 @@ func TestJWTClientTokenAuth(t *testing.T) {
 		assertion, err := clientjwt.Sign(t.Context(), clientSigner, clientjwt.SignOptions{
 			ClientID:  clientID,
 			Audience:  tokenURL,
-			Algorithm: jwt.ES256,
+			Algorithm: jwt.ES384,
 			IssuedAt:  time.Now(),
 			Expiry:    time.Now().Add(6 * time.Minute),
 		})
@@ -193,7 +193,7 @@ func TestJWTClientTokenAuth(t *testing.T) {
 
 	t.Run("assertion with secret rejected", func(t *testing.T) {
 		code := jwtClientCodeGrant(t, server.config.Storage)
-		assertion, err := clientjwt.Sign(t.Context(), clientSigner, clientjwt.SignOptions{ClientID: clientID, Audience: tokenURL, Algorithm: jwt.ES256})
+		assertion, err := clientjwt.Sign(t.Context(), clientSigner, clientjwt.SignOptions{ClientID: clientID, Audience: tokenURL, Algorithm: jwt.ES384})
 		if err != nil {
 			t.Fatal(err)
 		}

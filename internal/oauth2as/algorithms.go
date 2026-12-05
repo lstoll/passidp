@@ -6,7 +6,7 @@ import "lds.li/oauth2ext/jwt"
 // client assertions. The client chooses its key, so this is independent of
 // the issuer's own signing algorithms.
 var ClientAssertionAlgorithms = []jwt.Algorithm{
-	jwt.ES256, jwt.RS256, jwt.MLDSA44, jwt.MLDSA65, jwt.MLDSA87,
+	jwt.ES384, jwt.ES256, jwt.RS256, jwt.MLDSA44, jwt.MLDSA65, jwt.MLDSA87,
 }
 
 // DPoPAlgorithms are advertised as dpop_signing_alg_values_supported.

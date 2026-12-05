@@ -80,7 +80,7 @@ func TestConfigurationHandlerCaching(t *testing.T) {
 }
 
 func TestConfigurationHandlerFiltersMLDSAByUserAgent(t *testing.T) {
-	classical, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	classical, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestConfigurationHandlerFiltersMLDSAByUserAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	keys, err := jwt.NewVerificationKeySet(
-		jwt.VerificationKey{Key: &classical.PublicKey, Algorithm: jwt.ES256, KeyID: "classical"},
+		jwt.VerificationKey{Key: &classical.PublicKey, Algorithm: jwt.ES384, KeyID: "classical"},
 		jwt.VerificationKey{Key: pq.Public(), Algorithm: jwt.MLDSA44, KeyID: "pq"},
 	)
 	if err != nil {
@@ -232,7 +232,7 @@ func TestDefaultCoreMetadataAdvertisesSupportedFlows(t *testing.T) {
 	if got, want := metadata.TokenEndpointAuthMethodsSupported, []string{"none", "client_secret_basic", "client_secret_post", "private_key_jwt"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("token endpoint auth methods = %v, want %v", got, want)
 	}
-	if got, want := metadata.IDTokenSigningAlgValuesSupported, []string{"ES256", "RS256"}; !reflect.DeepEqual(got, want) {
+	if got, want := metadata.IDTokenSigningAlgValuesSupported, []string{"ES384", "RS256"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("ID token signing algorithms = %v, want %v", got, want)
 	}
 }
@@ -245,18 +245,18 @@ func testMetadata() *provider.OIDCProviderMetadata {
 		JWKSURI:                          "https://issuer.example/.well-known/jwks.json",
 		ResponseTypesSupported:           []string{"code"},
 		SubjectTypesSupported:            []string{"public"},
-		IDTokenSigningAlgValuesSupported: []string{"ES256"},
+		IDTokenSigningAlgValuesSupported: []string{"ES384"},
 		GrantTypesSupported:              []string{"authorization_code"},
 	}
 }
 
 func testKeys(t *testing.T, kid string) *jwt.VerificationKeySet {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys, err := jwt.NewVerificationKeySet(jwt.VerificationKey{Key: &key.PublicKey, Algorithm: jwt.ES256, KeyID: kid})
+	keys, err := jwt.NewVerificationKeySet(jwt.VerificationKey{Key: &key.PublicKey, Algorithm: jwt.ES384, KeyID: kid})
 	if err != nil {
 		t.Fatal(err)
 	}

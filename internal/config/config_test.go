@@ -54,7 +54,7 @@ func TestSigningAlgorithmConfig(t *testing.T) {
 		{
 			name: "ML-DSA-44 enabled and used",
 			cfg: Config{
-				SigningAlgorithms: []jwt.Algorithm{jwt.ES256, jwt.MLDSA44},
+				SigningAlgorithms: []jwt.Algorithm{jwt.ES384, jwt.MLDSA44},
 				Clients:           []Client{{IDTokenSigningAlg: jwt.MLDSA44, AccessTokenSigningAlg: jwt.MLDSA44}},
 			},
 		},
@@ -70,22 +70,22 @@ func TestSigningAlgorithmConfig(t *testing.T) {
 		},
 		{
 			name:    "unsupported algorithm",
-			cfg:     Config{SigningAlgorithms: []jwt.Algorithm{jwt.ES256, jwt.PS256}},
+			cfg:     Config{SigningAlgorithms: []jwt.Algorithm{jwt.ES384, jwt.PS256}},
 			wantErr: `unsupported algorithm "PS256"`,
 		},
 		{
 			name:    "duplicate algorithm",
-			cfg:     Config{SigningAlgorithms: []jwt.Algorithm{jwt.ES256, jwt.ES256}},
-			wantErr: `duplicate algorithm "ES256"`,
+			cfg:     Config{SigningAlgorithms: []jwt.Algorithm{jwt.ES384, jwt.ES384}},
+			wantErr: `duplicate algorithm "ES384"`,
 		},
 		{
 			name:    "default not enabled",
-			cfg:     Config{SigningAlgorithms: []jwt.Algorithm{jwt.MLDSA44}},
-			wantErr: `defaultIDTokenSigningAlg: algorithm "ES256" is not in signingAlgorithms`,
+			cfg:     Config{SigningAlgorithms: []jwt.Algorithm{jwt.MLDSA44}, DefaultIDTokenSigningAlg: jwt.ES384},
+			wantErr: `defaultIDTokenSigningAlg: algorithm "ES384" is not in signingAlgorithms`,
 		},
 		{
 			name:    "useRS256 conflicts",
-			cfg:     Config{Clients: []Client{{UseRS256: true, IDTokenSigningAlg: jwt.ES256}}},
+			cfg:     Config{Clients: []Client{{UseRS256: true, IDTokenSigningAlg: jwt.ES384}}},
 			wantErr: "useRS256 conflicts with idTokenSigningAlg",
 		},
 	}
@@ -108,6 +108,29 @@ func TestSigningAlgorithmConfig(t *testing.T) {
 				t.Fatalf("Validate() error = %v, want substring %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// Token algorithm defaults follow the configured list, so a config that pins
+// signingAlgorithms keeps working when the built-in default changes.
+func TestDefaultTokenAlgsFollowSigningAlgorithms(t *testing.T) {
+	cfg := Config{Issuer: "https://issuer.example", SigningAlgorithms: []jwt.Algorithm{jwt.ES256, jwt.RS256, jwt.MLDSA44}}
+	if err := cfg.SetDefaults(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+	if cfg.DefaultIDTokenSigningAlg != jwt.ES256 || cfg.DefaultAccessTokenSigningAlg != jwt.ES256 {
+		t.Fatalf("defaults = %s/%s, want ES256/ES256", cfg.DefaultIDTokenSigningAlg, cfg.DefaultAccessTokenSigningAlg)
+	}
+
+	cfg = Config{Issuer: "https://issuer.example"}
+	if err := cfg.SetDefaults(); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DefaultIDTokenSigningAlg != jwt.ES384 || cfg.DefaultAccessTokenSigningAlg != jwt.ES384 {
+		t.Fatalf("unset defaults = %s/%s, want ES384/ES384", cfg.DefaultIDTokenSigningAlg, cfg.DefaultAccessTokenSigningAlg)
 	}
 }
 

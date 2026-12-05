@@ -27,13 +27,13 @@ type DynamicClients struct {
 	DB *storage.DynamicClientStore
 	// SigningAlgorithms are the issuer's enabled signing algorithms, which
 	// clients may request with id_token_signed_response_alg. Defaults to
-	// ES256 and RS256.
+	// ES384 and RS256.
 	SigningAlgorithms []jwt.Algorithm
 }
 
 func (d *DynamicClients) signingAlgorithms() []jwt.Algorithm {
 	if len(d.SigningAlgorithms) == 0 {
-		return []jwt.Algorithm{jwt.ES256, jwt.RS256}
+		return []jwt.Algorithm{jwt.ES384, jwt.RS256}
 	}
 	return d.SigningAlgorithms
 }

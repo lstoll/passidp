@@ -32,7 +32,7 @@ func TestDiscovery(t *testing.T) {
 	pm := discovery.DefaultCoreMetadata(ts.URL)
 	pm.AuthorizationEndpoint = ts.URL + "/authorization"
 	pm.TokenEndpoint = ts.URL + "/token"
-	pm.IDTokenSigningAlgValuesSupported = []string{"ES256"}
+	pm.IDTokenSigningAlgValuesSupported = []string{"ES384"}
 
 	ch, err := discovery.NewOIDCConfigurationHandler(discovery.ConfigurationHandlerConfig{
 		Metadata:         pm,

@@ -60,7 +60,7 @@ func TestCodeToken(t *testing.T) {
 				Storage:           s,
 				Signer:            signer,
 				VerificationKeys:  verifier,
-				SigningAlgorithms: []jwt.Algorithm{jwt.ES256, jwt.RS256},
+				SigningAlgorithms: []jwt.Algorithm{jwt.ES384, jwt.RS256},
 
 				TokenHandler: func(_ context.Context, req *TokenRequest) (*TokenResponse, error) {
 					return &TokenResponse{}, nil
@@ -329,8 +329,8 @@ func TestCodeToken(t *testing.T) {
 		if err := json.Unmarshal(header, &headerMap); err != nil {
 			t.Fatalf("failed to unmarshal access token header: %v", err)
 		}
-		if alg, _ := headerMap["alg"].(string); alg != "ES256" {
-			t.Fatalf("want access token alg to remain ES256, got: %q", alg)
+		if alg, _ := headerMap["alg"].(string); alg != "ES384" {
+			t.Fatalf("want access token alg to remain ES384, got: %q", alg)
 		}
 	})
 
@@ -560,7 +560,7 @@ func TestUserinfo(t *testing.T) {
 			"exp": expiresAt.Unix(),
 		}
 		maps.Copy(claims, additional)
-		compact, err := signer.Sign(t.Context(), claims, jwt.SignOptions{Type: "at+jwt", Algorithm: jwt.ES256})
+		compact, err := signer.Sign(t.Context(), claims, jwt.SignOptions{Type: "at+jwt", Algorithm: jwt.ES384})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -836,7 +836,7 @@ func signTestAccessToken(t *testing.T, signer jwt.Signer, issuer, grantID, clien
 		claims[claimGrantID] = grantID
 	}
 	input := signingInput{Type: "at+jwt", Claims: claims}
-	compact, err := signer.Sign(t.Context(), input.Claims, jwt.SignOptions{Type: input.Type, Algorithm: jwt.ES256})
+	compact, err := signer.Sign(t.Context(), input.Claims, jwt.SignOptions{Type: input.Type, Algorithm: jwt.ES384})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -859,7 +859,7 @@ var (
 
 func testSignerVerifier(t *testing.T) (jwt.Signer, *jwt.VerificationKeySet) {
 	signerOnce.Do(func() {
-		ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		ecKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -867,7 +867,7 @@ func testSignerVerifier(t *testing.T) (jwt.Signer, *jwt.VerificationKeySet) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ecIdentity, e := jwt.NewSigningIdentity(ecKey, jwt.ES256, "")
+		ecIdentity, e := jwt.NewSigningIdentity(ecKey, jwt.ES384, "")
 		if e != nil {
 			t.Fatal(e)
 		}

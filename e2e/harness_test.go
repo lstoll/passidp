@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/alecthomas/kong"
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
 	cdpwebauthn "github.com/chromedp/cdproto/webauthn"
@@ -178,6 +179,11 @@ func startE2E(t *testing.T, seed func(*config.Config, *storage.CredentialFile) e
 			ep.EnableUI = false
 			if err := ep.Do(ctx); err != nil {
 				return fmt.Errorf("enabling webauthn: %v", err)
+			}
+			// Headless pages never have focus, and the login page waits
+			// for focus before auto-prompting for a passkey.
+			if err := emulation.SetFocusEmulationEnabled(true).Do(ctx); err != nil {
+				return fmt.Errorf("enabling focus emulation: %v", err)
 			}
 			ap := cdpwebauthn.AddVirtualAuthenticator(&cdpwebauthn.VirtualAuthenticatorOptions{
 				Protocol:                    cdpwebauthn.AuthenticatorProtocolCtap2,

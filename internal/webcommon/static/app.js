@@ -132,11 +132,25 @@ class WebAuthnUI {
         const loginButton = document.getElementById('login-button');
         const registerButton = document.getElementById('register-button');
 
-        if ((loginForm || loginButton) && !registerButton) {
+        if (!(loginForm || loginButton) || registerButton) {
+            return;
+        }
+
+        // WebAuthn requests are rejected (Safari: "The document is not
+        // focused.") if the document doesn't have focus, e.g. the page was
+        // opened in a background tab or via a redirect from another app. Wait
+        // until we have focus before prompting.
+        const start = () => {
+            // Don't auto-prompt if the user already kicked off a login.
+            if (this.loginAttempted) return;
+            this.handleLogin({ auto: true });
+        };
+
+        if (document.hasFocus()) {
             // Small delay to ensure page is fully loaded
-            setTimeout(() => {
-                this.handleLogin();
-            }, 100);
+            setTimeout(start, 100);
+        } else {
+            window.addEventListener('focus', () => setTimeout(start, 100), { once: true });
         }
     }
 
@@ -253,9 +267,10 @@ class WebAuthnUI {
     /**
      * Handle login process
      */
-    async handleLogin() {
+    async handleLogin({ auto = false } = {}) {
         if (this.loginPending) return;
 
+        this.loginAttempted = true;
         this.loginPending = true;
         this.setLoadingState('login', true);
         this.hideError();
@@ -272,6 +287,13 @@ class WebAuthnUI {
                 this.showError('Invalid response from server');
             }
         } catch (error) {
+            if (auto && error.name === 'NotAllowedError') {
+                // The automatic prompt was dismissed, or the browser refused
+                // it (lost focus, no user activation). The button is right
+                // there, so don't show an error for this.
+                console.warn('Automatic passkey prompt not completed:', error);
+                return;
+            }
             console.error('Login failed:', error);
             this.showError(`Failed to login: ${error.message}`);
         } finally {

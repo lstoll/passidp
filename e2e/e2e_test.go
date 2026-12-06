@@ -19,6 +19,7 @@ import (
 	"crypto/x509"
 
 	"github.com/alecthomas/kong"
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
 	cdpwebauthn "github.com/chromedp/cdproto/webauthn"
@@ -194,6 +195,11 @@ func TestE2E(t *testing.T) {
 			ep.EnableUI = false // want it to be auto/headless
 			if err := ep.Do(ctx); err != nil {
 				return fmt.Errorf("enabling webauthn: %v", err)
+			}
+			// Headless pages never have focus, and the login page waits
+			// for focus before auto-prompting for a passkey.
+			if err := emulation.SetFocusEmulationEnabled(true).Do(ctx); err != nil {
+				return fmt.Errorf("enabling focus emulation: %v", err)
 			}
 			ap := cdpwebauthn.AddVirtualAuthenticator(&cdpwebauthn.VirtualAuthenticatorOptions{
 				Protocol:                 cdpwebauthn.AuthenticatorProtocolCtap2,
@@ -506,6 +512,12 @@ func TestE2E(t *testing.T) {
 		go func() {
 			var errorText string
 			err := chromedp.Run(ctx,
+				// The automatic prompt on page load fails silently, so
+				// wait for it to start (100ms delay) and finish, then
+				// retry by hand like a user would.
+				chromedp.Sleep(300*time.Millisecond),
+				chromedp.WaitEnabled(`#login-button`),
+				chromedp.Click(`#login-button`),
 				// wait for error message to appear and get its text
 				chromedp.WaitVisible(`#error-message`),
 				chromedp.Text(`#error-message`, &errorText),

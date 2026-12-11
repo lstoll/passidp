@@ -13,8 +13,28 @@ import (
 	"lds.li/passidp/internal/config"
 	"lds.li/passidp/internal/storage"
 	"lds.li/passidp/internal/webcommon"
+	"lds.li/session"
 	"lds.li/web"
 )
+
+// enrollment is a passkey registration in progress for a user.
+type enrollment struct {
+	ForUserID    string `json:"forUserId,omitzero"`
+	EnrollmentID string `json:"enrollmentId,omitzero"`
+	KeyName      string `json:"keyName,omitzero"`
+	ReturnTo     string `json:"returnTo,omitzero"`
+}
+
+var enrollmentKey = session.NewKey[enrollment]("adminui.enrollment")
+
+// sessionEnrollment returns the request session's enrollment, or nil.
+func sessionEnrollment(ctx context.Context) *enrollment {
+	pwe, ok := enrollmentKey.Get(session.FromContext(ctx))
+	if !ok {
+		return nil
+	}
+	return &pwe
+}
 
 type registerData struct {
 	webcommon.LayoutData
@@ -57,34 +77,34 @@ func (w *WebAuthnManager) registration(ctx context.Context, rw web.ResponseWrite
 			return fmt.Errorf("invalid user_id: %w", err)
 		}
 
-		enrollment, err := w.enrollments.GetPendingEnrollmentByKey(et)
+		pending, err := w.enrollments.GetPendingEnrollmentByKey(et)
 		if err != nil {
 			return fmt.Errorf("invalid enrollment token: %w", err)
 		}
 
-		if enrollment.UserID != userID {
+		if pending.UserID != userID {
 			return fmt.Errorf("enrollment user_id mismatch")
 		}
 
-		sess := appsession.FromContext(ctx)
-		data := sess.Get()
-		data.Enrollment = &appsession.Enrollment{
+		enrollmentKey.Set(session.FromContext(ctx), enrollment{
 			ForUserID:    uid,
-			EnrollmentID: enrollment.ID.String(),
+			EnrollmentID: pending.ID.String(),
+		})
+		if err := appsession.Save(ctx, rw); err != nil {
+			return fmt.Errorf("saving session: %w", err)
 		}
-		sess.Save()
 	} else if userID, ok := auth.UserIDFromContext(ctx); ok {
-		sess := appsession.FromContext(ctx)
-		data := sess.Get()
-		data.Enrollment = &appsession.Enrollment{
+		enrollmentKey.Set(session.FromContext(ctx), enrollment{
 			ForUserID: userID.String(),
 			ReturnTo:  "/",
+		})
+		if err := appsession.Save(ctx, rw); err != nil {
+			return fmt.Errorf("saving session: %w", err)
 		}
-		sess.Save()
 	}
 
 	// Get the pending enrollment from session
-	pwe := appsession.FromContext(ctx).Get().Enrollment
+	pwe := sessionEnrollment(ctx)
 	if pwe == nil || pwe.ForUserID == "" {
 		return rw.WriteResponse(req, &web.RedirectResponse{
 			URL: "/login?return_to=/registration",
@@ -122,9 +142,7 @@ func (w *WebAuthnManager) registration(ctx context.Context, rw web.ResponseWrite
 }
 
 func (w *WebAuthnManager) beginRegistration(ctx context.Context, rw web.ResponseWriter, req *web.Request) error {
-	sess := appsession.FromContext(ctx)
-	data := sess.Get()
-	pwe := data.Enrollment
+	pwe := sessionEnrollment(ctx)
 	if err := w.checkEnrollment(ctx, pwe); err != nil {
 		return err
 	}
@@ -166,8 +184,10 @@ func (w *WebAuthnManager) beginRegistration(ctx context.Context, rw web.Response
 	}
 
 	pwe.KeyName = keyName
-	data.Enrollment = pwe
-	sess.Save()
+	enrollmentKey.Set(session.FromContext(ctx), *pwe)
+	if err := appsession.Save(ctx, rw); err != nil {
+		return fmt.Errorf("saving session: %w", err)
+	}
 
 	return rw.WriteResponse(req, &web.JSONResponse{
 		Data: options,
@@ -175,9 +195,7 @@ func (w *WebAuthnManager) beginRegistration(ctx context.Context, rw web.Response
 }
 
 func (w *WebAuthnManager) finishRegistration(ctx context.Context, rw web.ResponseWriter, req *web.Request) error {
-	sess := appsession.FromContext(ctx)
-	data := sess.Get()
-	pwe := data.Enrollment
+	pwe := sessionEnrollment(ctx)
 	if err := w.checkEnrollment(ctx, pwe); err != nil {
 		return err
 	}
@@ -190,8 +208,10 @@ func (w *WebAuthnManager) finishRegistration(ctx context.Context, rw web.Respons
 
 	// purge the data from the session
 	returnTo := pwe.ReturnTo
-	data.Enrollment = nil
-	sess.Save()
+	enrollmentKey.Delete(session.FromContext(ctx))
+	if err := appsession.Save(ctx, rw); err != nil {
+		return fmt.Errorf("saving session: %w", err)
+	}
 
 	var credentialRequest json.RawMessage
 	if err := req.UnmarshalJSONBody(&credentialRequest); err != nil {
@@ -229,7 +249,7 @@ func (w *WebAuthnManager) finishRegistration(ctx context.Context, rw web.Respons
 	})
 }
 
-func (w *WebAuthnManager) checkEnrollment(ctx context.Context, pwe *appsession.Enrollment) error {
+func (w *WebAuthnManager) checkEnrollment(ctx context.Context, pwe *enrollment) error {
 	if pwe == nil || pwe.ForUserID == "" {
 		return fmt.Errorf("no enroll to user id set in session")
 	}

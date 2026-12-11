@@ -8,50 +8,21 @@ import (
 	"testing"
 
 	"lds.li/passidp/internal/storage/migrations"
-	_ "modernc.org/sqlite"
 )
 
-const (
-	sqliteOpenPragmas     = "_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
-	sqliteTestOpenPragmas = "mode=memory&cache=shared&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)"
-)
-
-// Open opens (or creates) a SQLite database at path, runs pending migrations,
-// and returns the raw *sql.DB handle.
-func Open(path string) (*sql.DB, error) {
-	dsn := fmt.Sprintf("file:%s?%s", path, sqliteOpenPragmas)
-	sqlDB, err := openDB(dsn)
+// OpenDriver opens a database through an already registered database/sql
+// driver, runs pending migrations, and returns the raw *sql.DB handle. The
+// SQLite file backend uses it through Open; other backends register their own
+// driver and call it directly.
+func OpenDriver(driverName, dsn string) (*sql.DB, error) {
+	sqlDB, err := sql.Open(driverName, dsn)
 	if err != nil {
-		return nil, err
-	}
-	ReportStateFileSize(path)
-	return sqlDB, nil
-}
-
-// OpenTest opens an in-memory SQLite database with migrations applied.
-// The database is closed automatically when the test finishes.
-func OpenTest(t testing.TB) *sql.DB {
-	t.Helper()
-
-	name := sanitizeTestDBName(t.Name())
-	dsn := fmt.Sprintf("file:%s?%s", name, sqliteTestOpenPragmas)
-	sqlDB, err := openDB(dsn)
-	if err != nil {
-		t.Fatalf("open test sqlite: %v", err)
-	}
-	t.Cleanup(func() { sqlDB.Close() })
-	return sqlDB
-}
-
-func openDB(dsn string) (*sql.DB, error) {
-	sqlDB, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		return nil, fmt.Errorf("open sqlite database: %w", err)
+		return nil, fmt.Errorf("open %s database: %w", driverName, err)
 	}
 
 	if err := sqlDB.Ping(); err != nil {
 		sqlDB.Close()
-		return nil, fmt.Errorf("ping sqlite database: %w", err)
+		return nil, fmt.Errorf("ping %s database: %w", driverName, err)
 	}
 
 	if err := migrations.Apply(context.Background(), sqlDB); err != nil {
@@ -60,6 +31,24 @@ func openDB(dsn string) (*sql.DB, error) {
 	}
 
 	return sqlDB, nil
+}
+
+const sqliteTestOpenPragmas = "mode=memory&cache=shared&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)"
+
+// OpenTest opens an in-memory SQLite database with migrations applied. It
+// needs the SQLite driver, which js/wasm builds do not register.
+// The database is closed automatically when the test finishes.
+func OpenTest(t testing.TB) *sql.DB {
+	t.Helper()
+
+	name := sanitizeTestDBName(t.Name())
+	dsn := fmt.Sprintf("file:%s?%s", name, sqliteTestOpenPragmas)
+	sqlDB, err := OpenDriver("sqlite", dsn)
+	if err != nil {
+		t.Fatalf("open test sqlite: %v", err)
+	}
+	t.Cleanup(func() { sqlDB.Close() })
+	return sqlDB
 }
 
 func sanitizeTestDBName(name string) string {

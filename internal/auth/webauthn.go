@@ -19,6 +19,7 @@ import (
 	"lds.li/passidp/internal/ratelimit"
 	"lds.li/passidp/internal/storage"
 	"lds.li/passidp/internal/webcommon"
+	"lds.li/session"
 	"lds.li/web"
 	"lds.li/web/httperror"
 )
@@ -68,8 +69,7 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 			return
 		}
 
-		as := appsession.FromContext(r.Context()).Get().Auth
-		if as.LoggedInUserID == nil || time.Now().After(as.ExpiresAt) {
+		if _, ok := currentLogin(r.Context()); !ok {
 			a.TriggerLogin(w, r, r.URL.Path)
 			return
 		}
@@ -134,25 +134,27 @@ func (a *Authenticator) HandleLoginPage(ctx context.Context, w web.ResponseWrite
 		returnTo = "/"
 	}
 
-	sess := appsession.FromContext(ctx)
-	data := sess.Get()
-	as := data.Auth
-	if as.Flows == nil {
-		as.Flows = make(map[string]appsession.AuthFlow)
-	}
+	sess := session.FromContext(ctx)
+	flows, _ := flowsKey.Get(sess)
 
 	if flowID != "" {
-		if _, ok := as.Flows[flowID]; !ok {
+		if _, ok := flows[flowID]; !ok {
 			return httperror.BadRequestErrf("flow not found in session")
 		}
 	} else {
+		if flows == nil {
+			flows = make(map[string]authFlow)
+		}
+		pruneExpiredFlows(flows)
 		flowID = uuid.New().String()
-		as.Flows[flowID] = appsession.AuthFlow{
+		flows[flowID] = authFlow{
 			ReturnTo:  returnTo,
 			StartedAt: time.Now(),
 		}
-		data.Auth = as
-		sess.Save()
+		flowsKey.Set(sess, flows)
+		if err := appsession.Save(ctx, w); err != nil {
+			return fmt.Errorf("saving session: %w", err)
+		}
 	}
 
 	return w.WriteResponse(r, &web.TemplateResponse{
@@ -180,14 +182,9 @@ func (a *Authenticator) BeginLogin(ctx context.Context, w web.ResponseWriter, r 
 		return httperror.BadRequestErrf("flow ID required")
 	}
 
-	sess := appsession.FromContext(ctx)
-	data := sess.Get()
-	as := data.Auth
-	if as.Flows == nil {
-		return httperror.BadRequestErrf("auth missing from session")
-	}
-
-	flow, ok := as.Flows[req.FlowID]
+	sess := session.FromContext(ctx)
+	flows, _ := flowsKey.Get(sess)
+	flow, ok := flows[req.FlowID]
 	if !ok {
 		return httperror.BadRequestErrf("flow not found in session")
 	}
@@ -208,9 +205,11 @@ func (a *Authenticator) BeginLogin(ctx context.Context, w web.ResponseWriter, r 
 
 	flow.PasskeyRequest = request
 	flow.StartedAt = time.Now()
-	as.Flows[req.FlowID] = flow
-	data.Auth = as
-	sess.Save()
+	flows[req.FlowID] = flow
+	flowsKey.Set(sess, flows)
+	if err := appsession.Save(ctx, w); err != nil {
+		return fmt.Errorf("saving session: %w", err)
+	}
 
 	return w.WriteResponse(r, &web.JSONResponse{Data: options})
 }
@@ -231,14 +230,9 @@ func (a *Authenticator) DoLogin(ctx context.Context, w web.ResponseWriter, r *we
 		return fmt.Errorf("unmarshalling login request: %w", err)
 	}
 
-	sess := appsession.FromContext(ctx)
-	data := sess.Get()
-	as := data.Auth
-	if as.Flows == nil {
-		return httperror.BadRequestErrf("auth missing from session")
-	}
-
-	flow, ok := as.Flows[req.FlowID]
+	sess := session.FromContext(ctx)
+	flows, _ := flowsKey.Get(sess)
+	flow, ok := flows[req.FlowID]
 	if !ok {
 		return httperror.BadRequestErrf("flow not found in session")
 	}
@@ -276,14 +270,22 @@ func (a *Authenticator) DoLogin(ctx context.Context, w web.ResponseWriter, r *we
 		return fmt.Errorf("record passkey handle: %w", err)
 	}
 
-	delete(as.Flows, req.FlowID)
-	id := cfgUser.ID
-	as.LoggedInUserID = &id
+	delete(flows, req.FlowID)
+	if len(flows) == 0 {
+		flowsKey.Delete(sess)
+	} else {
+		flowsKey.Set(sess, flows)
+	}
 	now := time.Now()
-	as.AuthenticatedAt = now
-	as.ExpiresAt = now.Add(a.Config.SessionDuration.Duration())
-	data.Auth = as
-	sess.Reset()
+	loginKey.Set(sess, loginState{
+		UserID:          cfgUser.ID,
+		AuthenticatedAt: now,
+		ExpiresAt:       now.Add(a.Config.SessionDuration.Duration()),
+	})
+	// The identity changed: issue a new credential and a fresh lifetime.
+	if err := sess.Renew(ctx, w, session.WithFreshLifetime()); err != nil {
+		return fmt.Errorf("renewing session: %w", err)
+	}
 
 	return w.WriteResponse(r, &web.JSONResponse{
 		Data: loginResponse{
@@ -293,8 +295,9 @@ func (a *Authenticator) DoLogin(ctx context.Context, w web.ResponseWriter, r *we
 }
 
 func (a *Authenticator) Logout(ctx context.Context, w web.ResponseWriter, r *web.Request) error {
-	sess := appsession.FromContext(ctx)
-	sess.Delete()
+	if err := session.FromContext(ctx).Destroy(ctx, w); err != nil {
+		return fmt.Errorf("destroying session: %w", err)
+	}
 	return w.WriteResponse(r, &web.RedirectResponse{
 		URL: "/",
 	})
@@ -399,4 +402,14 @@ func (a *Authenticator) HandleRevokeAllGrants(ctx context.Context, w web.Respons
 
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// pruneExpiredFlows drops login flows that can no longer complete, so
+// abandoned logins don't accumulate in the session.
+func pruneExpiredFlows(flows map[string]authFlow) {
+	for id, f := range flows {
+		if time.Since(f.StartedAt) > authFlowValidFor {
+			delete(flows, id)
+		}
+	}
 }

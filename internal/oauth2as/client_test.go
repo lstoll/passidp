@@ -158,11 +158,11 @@ func TestIsValidRedirectURI(t *testing.T) {
 }
 
 func TestClientValidate(t *testing.T) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys, err := jwt.NewVerificationKeySet(jwt.VerificationKey{Key: &key.PublicKey, Algorithm: jwt.ES256, KeyID: "key"})
+	keys, err := jwt.NewVerificationKeySet(jwt.VerificationKey{Key: &key.PublicKey, Algorithm: jwt.ES384, KeyID: "key"})
 	if err != nil {
 		t.Fatal(err)
 	}

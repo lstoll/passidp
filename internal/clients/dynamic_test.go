@@ -178,13 +178,13 @@ func TestDynamicClients_validateClientRegistration(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name: "valid ES256 signing algorithm",
+			name: "valid ES384 signing algorithm",
 			req: oidcclientreg.ClientRegistrationRequest{
 				RedirectURIs:             []string{"https://example.com/callback"},
 				GrantTypes:               []string{"authorization_code"},
 				ResponseTypes:            []string{"code"},
 				ApplicationType:          "web",
-				IDTokenSignedResponseAlg: "ES256",
+				IDTokenSignedResponseAlg: "ES384",
 			},
 			wantErr: false,
 		},
@@ -354,7 +354,7 @@ func TestDynamicClients_Client(t *testing.T) {
 		t.Errorf("expected (nil, nil) for nonexistent dynamic client, got %v, %v", client, err)
 	}
 
-	// Test with valid dynamic client - default algorithm (ES256)
+	// Test with valid dynamic client - no algorithm uses the server default
 	req := defaultTestClientRequest()
 	req.ClientName = "" // Remove ClientName for this test
 	clientID := "dc.test-opts-default"
@@ -367,8 +367,8 @@ func TestDynamicClients_Client(t *testing.T) {
 	if client.ID != clientID {
 		t.Errorf("expected ID %q, got %q", clientID, client.ID)
 	}
-	if client.IDTokenSigningAlgorithm != jwt.ES256 {
-		t.Errorf("expected ES256, got %q", client.IDTokenSigningAlgorithm)
+	if client.IDTokenSigningAlgorithm != "" {
+		t.Errorf("expected server default, got %q", client.IDTokenSigningAlgorithm)
 	}
 	if !client.SkipPKCE {
 		t.Error("expected PKCE to be skipped for this registration")
@@ -395,16 +395,16 @@ func TestDynamicClients_Client(t *testing.T) {
 		t.Errorf("expected RS256, got %q", c.IDTokenSigningAlgorithm)
 	}
 
-	// Test with valid dynamic client - explicit ES256 algorithm
-	reqES256 := defaultTestClientRequest()
-	reqES256.IDTokenSignedResponseAlg = "ES256"
-	clientIDES256 := "dc.test-opts-es256"
-	createTestDynamicClient(t, db, clientIDES256, reqES256)
+	// Test with valid dynamic client - explicit ES384 algorithm
+	reqES384 := defaultTestClientRequest()
+	reqES384.IDTokenSignedResponseAlg = "ES384"
+	clientIDES384 := "dc.test-opts-es384"
+	createTestDynamicClient(t, db, clientIDES384, reqES384)
 
-	if c, err := dc.Client(context.Background(), clientIDES256); err != nil || c == nil {
-		t.Fatalf("failed to get ES256 client: %v, %v", c, err)
-	} else if c.IDTokenSigningAlgorithm != jwt.ES256 {
-		t.Errorf("expected ES256, got %q", c.IDTokenSigningAlgorithm)
+	if c, err := dc.Client(context.Background(), clientIDES384); err != nil || c == nil {
+		t.Fatalf("failed to get ES384 client: %v, %v", c, err)
+	} else if c.IDTokenSigningAlgorithm != jwt.ES384 {
+		t.Errorf("expected ES384, got %q", c.IDTokenSigningAlgorithm)
 	}
 
 	// Test with invalid stored dynamic client algorithm.
@@ -415,5 +415,35 @@ func TestDynamicClients_Client(t *testing.T) {
 
 	if _, err := dc.Client(context.Background(), clientIDUnsupported); err == nil {
 		t.Fatal("expected unsupported algorithm client to fail")
+	}
+}
+
+func TestDynamicClientsSigningAlgorithms(t *testing.T) {
+	db := setupTestDB(t)
+
+	enabled := &DynamicClients{DB: db, SigningAlgorithms: []jwt.Algorithm{jwt.ES384, jwt.MLDSA44}}
+	req := defaultTestClientRequest()
+	req.IDTokenSignedResponseAlg = "ML-DSA-44"
+	if err := enabled.validateClientRegistration(&req); err != nil {
+		t.Fatalf("ML-DSA-44 should be accepted when enabled: %v", err)
+	}
+	createTestDynamicClient(t, db, "dc.test-mldsa", req)
+	c, err := enabled.Client(context.Background(), "dc.test-mldsa")
+	if err != nil || c == nil {
+		t.Fatalf("Client() = %v, %v", c, err)
+	}
+	if c.IDTokenSigningAlgorithm != jwt.MLDSA44 {
+		t.Errorf("IDTokenSigningAlgorithm = %q, want ML-DSA-44", c.IDTokenSigningAlgorithm)
+	}
+	if c.AccessTokenSigningAlgorithm != "" {
+		t.Errorf("dynamic clients must not select an access token algorithm, got %q", c.AccessTokenSigningAlgorithm)
+	}
+
+	disabled := &DynamicClients{DB: db}
+	if err := disabled.validateClientRegistration(&req); err == nil {
+		t.Fatal("ML-DSA-44 should be rejected when not enabled")
+	}
+	if _, err := disabled.Client(context.Background(), "dc.test-mldsa"); err == nil {
+		t.Fatal("client with a disabled algorithm should fail to load")
 	}
 }

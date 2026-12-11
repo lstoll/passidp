@@ -125,7 +125,7 @@ func TestE2E(t *testing.T) {
 			pmd.AuthorizationEndpoint = oidcSvr.URL + "/authorization"
 			pmd.TokenEndpoint = oidcSvr.URL + "/token"
 			pmd.UserinfoEndpoint = oidcSvr.URL + "/userinfo"
-			pmd.IDTokenSigningAlgValuesSupported = []string{string("RS256"), string("ES256")}
+			pmd.IDTokenSigningAlgValuesSupported = []string{string("RS256"), string("ES384")}
 
 			ch, err := discovery.NewOIDCConfigurationHandler(discovery.ConfigurationHandlerConfig{
 				Metadata:         pmd,
@@ -282,7 +282,7 @@ var (
 
 func getTestSigner(t *testing.T) (jwt.Signer, *jwt.VerificationKeySet) {
 	testSignerOnce.Do(func() {
-		testSigner = internal.NewTestSigner(t, jwt.RS256, jwt.ES256)
+		testSigner = internal.NewTestSigner(t, jwt.RS256, jwt.ES384)
 		var err error
 		testVerificationKeys, err = jwt.NewVerificationKeySetFromSigner(testSigner)
 		if err != nil {

@@ -9,9 +9,11 @@ import (
 	"time"
 	"uuid"
 
+	"lds.li/keyset"
 	"lds.li/keyset/insecurecleartext"
 	"lds.li/keyset/memstore"
 	"lds.li/oauth2ext/jwt"
+	"lds.li/passidp/internal/config"
 )
 
 func TestKeysetSignerRoundTrip(t *testing.T) {
@@ -19,11 +21,12 @@ func TestKeysetSignerRoundTrip(t *testing.T) {
 	t.Cleanup(cancel)
 
 	store := memstore.New(insecurecleartext.Keeper)
-	signer, keys, authenticator, err := initKeysets(ctx, store)
+	algorithms := config.SupportedSigningAlgorithms
+	handles, err := initKeysets(ctx, store, algorithms)
 	if err != nil {
 		t.Fatal(err)
 	}
-	algorithms := []jwt.Algorithm{jwt.ES256, jwt.RS256}
+	signer, keys, authenticator := handles.signer, handles.keys, handles.session
 	for _, algorithm := range algorithms {
 		if !signer.SupportsAlgorithm(algorithm) {
 			t.Fatalf("signer does not support %s", algorithm)
@@ -81,10 +84,11 @@ func TestOIDCHandlesReplaceAfterRotation(t *testing.T) {
 	t.Cleanup(cancel)
 
 	store := memstore.New(insecurecleartext.Keeper)
-	signer, keys, _, err := initKeysets(ctx, store)
+	handles, err := initKeysets(ctx, store, config.DefaultSigningAlgorithms)
 	if err != nil {
 		t.Fatal(err)
 	}
+	signer, keys := handles.signer, handles.keys
 
 	now := time.Now()
 	claims := map[string]any{
@@ -95,35 +99,28 @@ func TestOIDCHandlesReplaceAfterRotation(t *testing.T) {
 	policy := jwt.ValidationPolicy{
 		IgnoreIssuer:      true,
 		IgnoreAudiences:   true,
-		AllowedAlgorithms: []jwt.Algorithm{jwt.ES256},
+		AllowedAlgorithms: []jwt.Algorithm{jwt.ES384},
 		Type:              jwt.TypeAny,
 		RequireIssuedAt:   true,
 	}
-	oldCompact, err := signer.Sign(ctx, claims, jwt.SignOptions{Algorithm: jwt.ES256})
+	oldCompact, err := signer.Sign(ctx, claims, jwt.SignOptions{Algorithm: jwt.ES384})
 	if err != nil {
 		t.Fatal(err)
 	}
 	oldKID := jwtHeaderKID(t, oldCompact)
 
-	ks, rev, err := store.Read(ctx, keysetIDOIDCES256)
+	ks, rev, err := store.Read(ctx, keysetIDOIDCES384)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ks.Rotate(ctx, now.Add(25*time.Hour), newES256Material); err != nil {
+	if _, err := ks.Rotate(ctx, now.Add(25*time.Hour), oidcSigningKeysets[jwt.ES384].new); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Write(ctx, keysetIDOIDCES256, ks, rev); err != nil {
+	if err := store.Write(ctx, keysetIDOIDCES384, ks, rev); err != nil {
 		t.Fatal(err)
 	}
 
-	nextSigner, nextKeys, err := loadOIDCHandles(ctx, store)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := keys.Replace(nextKeys); err != nil {
-		t.Fatal(err)
-	}
-	if err := signer.Replace(nextSigner); err != nil {
+	if err := handles.Maintain(ctx); err != nil {
 		t.Fatal(err)
 	}
 
@@ -135,7 +132,7 @@ func TestOIDCHandlesReplaceAfterRotation(t *testing.T) {
 		t.Fatalf("old token should still verify after rotation: %v", err)
 	}
 
-	newCompact, err := signer.Sign(ctx, claims, jwt.SignOptions{Algorithm: jwt.ES256})
+	newCompact, err := signer.Sign(ctx, claims, jwt.SignOptions{Algorithm: jwt.ES384})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,6 +141,99 @@ func TestOIDCHandlesReplaceAfterRotation(t *testing.T) {
 	}
 	if _, err := verifier.Verify(newCompact); err != nil {
 		t.Fatalf("new token should verify: %v", err)
+	}
+}
+
+// A host woken rarely, such as by a scheduler, calls Maintain long after a
+// rotation was due. One call must promote the pending key, which was already
+// published, and keep the old primary verifiable.
+func TestMaintainCatchesUpAfterLongGap(t *testing.T) {
+	ctx := t.Context()
+	store := memstore.New(insecurecleartext.Keeper)
+	algs := []jwt.Algorithm{jwt.ES384}
+	handles, err := initKeysets(ctx, store, algs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	claims := map[string]any{"sub": "test", "iat": now.Unix(), "exp": now.Add(time.Hour).Unix()}
+	oldCompact, err := handles.signer.Sign(ctx, claims, jwt.SignOptions{Algorithm: jwt.ES384})
+	if err != nil {
+		t.Fatal(err)
+	}
+	published := map[string]bool{}
+	ks, err := store.Get(ctx, keysetIDOIDCES384)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range ks.Public().Keys {
+		published[key.ID] = true
+	}
+
+	registry, err := newKeysetRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := now.Add(7 * 24 * time.Hour)
+	handles.rotator, err = keyset.NewRotator(store, registry,
+		keyset.WithEnsure(map[string]string{keysetIDSessionMAC: typeSessionMAC, keysetIDOIDCES384: keysetIDOIDCES384}),
+		keyset.WithClock(func() time.Time { return later }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := handles.Maintain(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	newCompact, err := handles.signer.Sign(ctx, claims, jwt.SignOptions{Algorithm: jwt.ES384})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newKID := jwtHeaderKID(t, newCompact)
+	if newKID == jwtHeaderKID(t, oldCompact) {
+		t.Fatal("expected a new signing key after a week")
+	}
+	if !published[newKID] {
+		t.Fatal("promoted a key that was not published before the gap")
+	}
+	verifier, err := jwt.NewVerifier(handles.keys, jwt.ValidationPolicy{
+		IgnoreIssuer: true, IgnoreAudiences: true, AllowedAlgorithms: []jwt.Algorithm{jwt.ES384},
+		Type: jwt.TypeAny, RequireIssuedAt: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifier.Verify(oldCompact); err != nil {
+		t.Fatalf("token from the old primary should still verify: %v", err)
+	}
+}
+
+func TestKeysetsOnlyProvisionEnabledAlgorithms(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+
+	store := memstore.New(insecurecleartext.Keeper)
+	handles, err := initKeysets(ctx, store, []jwt.Algorithm{jwt.ES256, jwt.MLDSA44})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer := handles.signer
+	if !signer.SupportsAlgorithm(jwt.MLDSA44) || !signer.SupportsAlgorithm(jwt.ES256) {
+		t.Fatal("signer should support the enabled algorithms")
+	}
+	if signer.SupportsAlgorithm(jwt.RS256) {
+		t.Fatal("signer should not support RS256 when it is not enabled")
+	}
+	if _, err := store.Get(ctx, keysetIDOIDCRS256); err == nil {
+		t.Fatal("RS256 keyset should not be provisioned")
+	}
+}
+
+func TestEverySupportedAlgorithmHasKeyset(t *testing.T) {
+	for _, alg := range config.SupportedSigningAlgorithms {
+		if _, ok := oidcSigningKeysets[alg]; !ok {
+			t.Errorf("no keyset for supported algorithm %s", alg)
+		}
 	}
 }
 
@@ -166,4 +256,53 @@ func jwtHeaderKID(t *testing.T, compact string) string {
 		t.Fatal("missing kid")
 	}
 	return kid
+}
+
+// A relying party fetching the published JWKS must be able to verify ML-DSA
+// tokens.
+func TestMLDSAJWKSRoundTrip(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+
+	store := memstore.New(insecurecleartext.Keeper)
+	handles, err := initKeysets(ctx, store, []jwt.Algorithm{jwt.ES256, jwt.MLDSA44})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, keys := handles.signer, handles.keys
+	jwks, err := json.Marshal(keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(jwks), `"kty":"AKP"`) || !strings.Contains(string(jwks), `"alg":"ML-DSA-44"`) {
+		t.Fatalf("JWKS missing ML-DSA-44 AKP key: %s", jwks)
+	}
+	if strings.Contains(string(jwks), `"priv"`) || strings.Contains(string(jwks), `"d"`) {
+		t.Fatalf("JWKS contains private key material: %s", jwks)
+	}
+
+	var parsed jwt.VerificationKeySet
+	if err := json.Unmarshal(jwks, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	compact, err := signer.Sign(ctx, map[string]any{
+		"sub": "test", "iat": now.Unix(), "exp": now.Add(time.Hour).Unix(),
+	}, jwt.SignOptions{Algorithm: jwt.MLDSA44})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, err := jwt.NewVerifier(&parsed, jwt.ValidationPolicy{
+		IgnoreIssuer:      true,
+		IgnoreAudiences:   true,
+		AllowedAlgorithms: []jwt.Algorithm{jwt.MLDSA44},
+		Type:              jwt.TypeAny,
+		RequireIssuedAt:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifier.Verify(compact); err != nil {
+		t.Fatalf("verify with published JWKS: %v", err)
+	}
 }

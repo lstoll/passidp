@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -42,12 +43,18 @@ type Config struct {
 	// VerificationKeys verifies tokens issued by this server and is suitable for direct
 	// publication through discovery. Both are stable reloadable handles.
 	VerificationKeys *jwt.VerificationKeySet
+	// SigningAlgorithms are the algorithms Signer has keys for. Every issued
+	// token must use one of them, and access tokens signed with any of them
+	// are accepted at UserInfo. Defaults to the two default algorithms below.
+	SigningAlgorithms []jwt.Algorithm
 	// DefaultIDTokenSigningAlgorithm is used unless a trusted per-client option
-	// selects another supported algorithm. Defaults to ES256.
+	// selects another supported algorithm. Defaults to ES384.
 	DefaultIDTokenSigningAlgorithm jwt.Algorithm
-	// AccessTokenSigningAlgorithm is issuer policy and is never selected by an
-	// OAuth client. Defaults to ES256.
-	AccessTokenSigningAlgorithm jwt.Algorithm
+	// DefaultAccessTokenSigningAlgorithm is used unless the client's
+	// AccessTokenSigningAlgorithm is set. Access tokens are verified by
+	// resource servers, so that override must only come from operator
+	// configuration, never from dynamic registration. Defaults to ES384.
+	DefaultAccessTokenSigningAlgorithm jwt.Algorithm
 
 	// DPoPVerifier is used for verifying DPoP proofs on token and UserInfo
 	// requests. It is optional for bearer-only deployments. When absent, DPoP
@@ -105,16 +112,28 @@ type Server struct {
 
 func (s *Server) defaultIDTokenSigningAlgorithm() jwt.Algorithm {
 	if s.config.DefaultIDTokenSigningAlgorithm == "" {
-		return jwt.ES256
+		return jwt.ES384
 	}
 	return s.config.DefaultIDTokenSigningAlgorithm
 }
 
-func (s *Server) accessTokenSigningAlgorithm() jwt.Algorithm {
-	if s.config.AccessTokenSigningAlgorithm == "" {
-		return jwt.ES256
+// signingAlgorithms returns the enabled algorithms, defaulting like NewServer.
+func (s *Server) signingAlgorithms() []jwt.Algorithm {
+	if len(s.config.SigningAlgorithms) > 0 {
+		return s.config.SigningAlgorithms
 	}
-	return s.config.AccessTokenSigningAlgorithm
+	algs := []jwt.Algorithm{s.defaultIDTokenSigningAlgorithm()}
+	if at := s.defaultAccessTokenSigningAlgorithm(); at != algs[0] {
+		algs = append(algs, at)
+	}
+	return algs
+}
+
+func (s *Server) defaultAccessTokenSigningAlgorithm() jwt.Algorithm {
+	if s.config.DefaultAccessTokenSigningAlgorithm == "" {
+		return jwt.ES384
+	}
+	return s.config.DefaultAccessTokenSigningAlgorithm
 }
 
 func NewServer(c Config) (*Server, error) {
@@ -141,16 +160,28 @@ func NewServer(c Config) (*Server, error) {
 		return nil, fmt.Errorf("verification keys are required")
 	}
 	if c.DefaultIDTokenSigningAlgorithm == "" {
-		c.DefaultIDTokenSigningAlgorithm = jwt.ES256
+		c.DefaultIDTokenSigningAlgorithm = jwt.ES384
 	}
-	if c.AccessTokenSigningAlgorithm == "" {
-		c.AccessTokenSigningAlgorithm = jwt.ES256
+	if c.DefaultAccessTokenSigningAlgorithm == "" {
+		c.DefaultAccessTokenSigningAlgorithm = jwt.ES384
 	}
-	if !c.Signer.SupportsAlgorithm(c.DefaultIDTokenSigningAlgorithm) {
-		return nil, fmt.Errorf("default ID token signing algorithm %q is not supported by signer", c.DefaultIDTokenSigningAlgorithm)
+	if len(c.SigningAlgorithms) == 0 {
+		c.SigningAlgorithms = []jwt.Algorithm{c.DefaultIDTokenSigningAlgorithm}
+		if c.DefaultAccessTokenSigningAlgorithm != c.DefaultIDTokenSigningAlgorithm {
+			c.SigningAlgorithms = append(c.SigningAlgorithms, c.DefaultAccessTokenSigningAlgorithm)
+		}
 	}
-	if !c.Signer.SupportsAlgorithm(c.AccessTokenSigningAlgorithm) {
-		return nil, fmt.Errorf("access token signing algorithm %q is not supported by signer", c.AccessTokenSigningAlgorithm)
+	c.SigningAlgorithms = slices.Clone(c.SigningAlgorithms)
+	for _, alg := range c.SigningAlgorithms {
+		if !c.Signer.SupportsAlgorithm(alg) {
+			return nil, fmt.Errorf("signing algorithm %q is not supported by signer", alg)
+		}
+	}
+	if !slices.Contains(c.SigningAlgorithms, c.DefaultIDTokenSigningAlgorithm) {
+		return nil, fmt.Errorf("default ID token signing algorithm %q is not in signing algorithms %v", c.DefaultIDTokenSigningAlgorithm, c.SigningAlgorithms)
+	}
+	if !slices.Contains(c.SigningAlgorithms, c.DefaultAccessTokenSigningAlgorithm) {
+		return nil, fmt.Errorf("default access token signing algorithm %q is not in signing algorithms %v", c.DefaultAccessTokenSigningAlgorithm, c.SigningAlgorithms)
 	}
 
 	// TODO - relax this with defaults if we can make them work.
@@ -202,7 +233,7 @@ func NewServer(c Config) (*Server, error) {
 	accessTokenVerifier, err := jwt.NewVerifier(c.VerificationKeys, jwt.ValidationPolicy{
 		ExpectedIssuer:    c.Issuer,
 		IgnoreAudiences:   true,
-		AllowedAlgorithms: []jwt.Algorithm{c.AccessTokenSigningAlgorithm},
+		AllowedAlgorithms: c.SigningAlgorithms,
 		Type:              jwt.TypeExact,
 		ExpectedType:      "at+jwt",
 		ClockSkew:         jwt.DefaultClockSkew,
@@ -312,7 +343,7 @@ func (s *Server) validateJWTClient(ctx context.Context, req *oauth2proto.TokenRe
 	verifier, err := jwt.NewVerifier(keys, jwt.ValidationPolicy{
 		ExpectedIssuer:    clientID,
 		ExpectedAudiences: []string{s.tokenURL()},
-		AllowedAlgorithms: []jwt.Algorithm{jwt.ES256, jwt.RS256},
+		AllowedAlgorithms: ClientAssertionAlgorithms,
 		Type:              jwt.TypeJWTOrAbsent,
 		RequireIssuedAt:   true,
 		ClockSkew:         jwt.DefaultClockSkew,

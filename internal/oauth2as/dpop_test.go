@@ -27,7 +27,7 @@ func TestDPoPTokenFlow(t *testing.T) {
 		userID       = "test-user"
 	)
 
-	privKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
@@ -247,7 +247,7 @@ func TestDPoPTokenFlow(t *testing.T) {
 		})
 
 		t.Run("Refresh fails with wrong DPoP key", func(t *testing.T) {
-			wrongKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			wrongKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 			if err != nil {
 				t.Fatalf("failed to generate key: %v", err)
 			}
@@ -319,7 +319,7 @@ func TestDPoPTokenFlow(t *testing.T) {
 
 func TestInvalidAuthorizationCodeDoesNotConsumeDPoPProof(t *testing.T) {
 	const issuer = "https://issuer"
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +351,7 @@ func TestInvalidAuthorizationCodeDoesNotConsumeDPoPProof(t *testing.T) {
 
 func TestVerifyDPoPProofPreservesEscapedRequestPath(t *testing.T) {
 	const issuer = "https://issuer.example"
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +386,7 @@ func TestUserinfoDPoPSenderConstraint(t *testing.T) {
 		t.Fatal(err)
 	}
 	issuerSigner, verifier := testSignerVerifier(t)
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -444,7 +444,7 @@ func TestUserinfoDPoPSenderConstraint(t *testing.T) {
 	if recorder := request("DPoP", wrongATH); recorder.Code != http.StatusUnauthorized {
 		t.Fatalf("wrong ath: got %d, want %d", recorder.Code, http.StatusUnauthorized)
 	}
-	wrongKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	wrongKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -471,7 +471,7 @@ func signDPoPAccessToken(t *testing.T, signer jwt.Signer, issuer, grantID, clien
 		"iss": issuer, "sub": "sub", "client_id": clientID, claimGrantID: grantID,
 		"iat": time.Now().Unix(), "exp": time.Now().Add(time.Minute).Unix(), "cnf": map[string]any{"jkt": thumbprint},
 	}}
-	compact, err := signer.Sign(t.Context(), input.Claims, jwt.SignOptions{Type: input.Type, Algorithm: jwt.ES256})
+	compact, err := signer.Sign(t.Context(), input.Claims, jwt.SignOptions{Type: input.Type, Algorithm: jwt.ES384})
 	if err != nil {
 		t.Fatal(err)
 	}

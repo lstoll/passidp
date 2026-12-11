@@ -59,7 +59,7 @@ func TestSQLiteStorageE2E(t *testing.T) {
 	db, store := newMigratedSQLStorage(t)
 	assertSQLColumnTypes(t, db)
 
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestSQLiteStorageE2E(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dpopKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	dpopKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

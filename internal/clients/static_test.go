@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
@@ -47,7 +48,7 @@ func TestStaticClients_Client(t *testing.T) {
 	if err != nil || pub == nil {
 		t.Fatalf("Client: %v, %v", pub, err)
 	}
-	if !pub.Public || pub.SkipPKCE || len(pub.Secrets) != 0 || pub.IDTokenSigningAlgorithm != jwt.ES256 {
+	if !pub.Public || pub.SkipPKCE || len(pub.Secrets) != 0 || pub.IDTokenSigningAlgorithm != "" {
 		t.Fatalf("unexpected public client: %+v", pub)
 	}
 	if len(pub.RedirectURIs) != 1 || pub.RedirectURIs[0] != "http://127.0.0.1/callback" {
@@ -87,7 +88,7 @@ func TestStaticClients_Client(t *testing.T) {
 }
 
 func TestNewStaticClientsPrivateKeyJWT(t *testing.T) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +113,7 @@ func TestNewStaticClientsPrivateKeyJWT(t *testing.T) {
 				t.Fatalf("NewStaticClients: %v", err)
 			}
 			client, err := sc.Client(context.Background(), "jwt-client")
-			if err != nil || client == nil || client.PrivateKeyJWT == nil || client.IDTokenSigningAlgorithm != jwt.ES256 {
+			if err != nil || client == nil || client.PrivateKeyJWT == nil || client.IDTokenSigningAlgorithm != "" {
 				t.Fatalf("Client() = %+v, %v; want private_key_jwt client", client, err)
 			}
 			wantKey, err := jwt.NewVerificationKey(&key.PublicKey, "", tc.kid)
@@ -135,7 +136,7 @@ func TestNewStaticClientsPrivateKeyJWT(t *testing.T) {
 }
 
 func TestRemoteJWKSLoadsInBackground(t *testing.T) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +255,7 @@ func TestNewStaticClientsRejectsMalformedOrDuplicateKeys(t *testing.T) {
 		t.Fatal("expected malformed PEM to be rejected")
 	}
 
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,5 +321,46 @@ func TestStaticClientsAcceptRS256(t *testing.T) {
 	c, err := sc.Client(context.Background(), "rsa-client")
 	if err != nil || c == nil || c.IDTokenSigningAlgorithm != jwt.RS256 {
 		t.Fatalf("Client() = %+v, %v; want RS256 client", c, err)
+	}
+}
+
+func TestStaticClientsSigningAlgorithms(t *testing.T) {
+	sc, err := NewStaticClients([]config.Client{{
+		ID:                    "pq-client",
+		IDTokenSigningAlg:     jwt.MLDSA44,
+		AccessTokenSigningAlg: jwt.MLDSA44,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := sc.Client(context.Background(), "pq-client")
+	if err != nil || c == nil {
+		t.Fatalf("Client() = %+v, %v", c, err)
+	}
+	if c.IDTokenSigningAlgorithm != jwt.MLDSA44 || c.AccessTokenSigningAlgorithm != jwt.MLDSA44 {
+		t.Fatalf("algorithms = %q/%q, want ML-DSA-44 for both", c.IDTokenSigningAlgorithm, c.AccessTokenSigningAlgorithm)
+	}
+}
+
+func TestStaticClientsAcceptMLDSAClientJWTKey(t *testing.T) {
+	key, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(key.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemKey := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+	sc, err := NewStaticClients([]config.Client{{
+		ID:                  "pq-jwt-client",
+		ClientJWTPublicKeys: []config.ClientJWTKey{{PEM: pemKey, KeyID: "k1"}},
+	}})
+	if err != nil {
+		t.Fatalf("NewStaticClients: %v", err)
+	}
+	c, err := sc.Client(context.Background(), "pq-jwt-client")
+	if err != nil || c == nil || c.PrivateKeyJWT == nil {
+		t.Fatalf("Client() = %+v, %v; want private_key_jwt client", c, err)
 	}
 }

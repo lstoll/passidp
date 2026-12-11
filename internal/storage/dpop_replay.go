@@ -31,40 +31,23 @@ func (s *DPoPReplayStore) CheckAndRecord(ctx context.Context, thumbprint, jti st
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	// Keep the insert and expired-record replacement atomic with respect to GC.
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("record dpop proof: %w", err)
-	}
-	defer tx.Rollback()
-	queries := dbsql.New(tx)
+	// One statement records the proof or takes over an expired record, so the
+	// check and the write are atomic with respect to other proofs and GC.
 	key := dpopReplayKey(thumbprint, jti)
-	now := time.Now()
-	rows, err := queries.InsertDPoPProof(ctx, dbsql.InsertDPoPProofParams{
-		ProofKey: key[:], Until: until,
+	rows, err := dbsql.New(s.db).RecordDPoPProof(ctx, dbsql.RecordDPoPProofParams{
+		ProofKey: key[:], Until: until.UnixMicro(), Cutoff: time.Now().UnixMicro(),
 	})
 	if err != nil {
 		return fmt.Errorf("record dpop proof: %w", err)
 	}
 	if rows == 0 {
-		rows, err = queries.RefreshExpiredDPoPProof(ctx, dbsql.RefreshExpiredDPoPProofParams{
-			Until: until, ProofKey: key[:], Cutoff: now,
-		})
-		if err != nil {
-			return fmt.Errorf("record dpop proof: %w", err)
-		}
-		if rows == 0 {
-			return dpop.ErrProofReplay
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("record dpop proof: %w", err)
+		return dpop.ErrProofReplay
 	}
 	return nil
 }
 
 func (s *DPoPReplayStore) GarbageCollectExpiredProofs() (int, error) {
-	deleted, err := dbsql.New(s.db).GarbageCollectDPoPProofs(context.Background(), time.Now())
+	deleted, err := dbsql.New(s.db).GarbageCollectDPoPProofs(context.Background(), time.Now().UnixMicro())
 	if err != nil {
 		return 0, fmt.Errorf("delete expired dpop proofs: %w", err)
 	}

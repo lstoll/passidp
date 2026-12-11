@@ -48,15 +48,15 @@ ORDER BY created_at DESC;
 DELETE FROM dynamic_clients
 WHERE active = false OR expires_at < ?;
 
--- name: InsertDPoPProof :execrows
+-- name: RecordDPoPProof :execrows
+-- Inserts the proof, or takes over a recorded proof whose deadline passed but
+-- was not collected yet. Zero rows affected means the proof is a replay.
 INSERT INTO dpop_replay (proof_key, until)
-VALUES (?, ?)
-ON CONFLICT(proof_key) DO NOTHING;
-
--- name: RefreshExpiredDPoPProof :execrows
-UPDATE dpop_replay
-SET until = sqlc.arg(until)
-WHERE proof_key = sqlc.arg(proof_key) AND until < sqlc.arg(cutoff);
+SELECT sqlc.arg(proof_key), sqlc.arg(until)
+WHERE NOT EXISTS (
+ SELECT 1 FROM dpop_replay WHERE dpop_replay.proof_key = sqlc.arg(proof_key) AND dpop_replay.until >= sqlc.arg(cutoff)
+)
+ON CONFLICT(proof_key) DO UPDATE SET until = excluded.until;
 
 -- name: GarbageCollectDPoPProofs :execrows
 DELETE FROM dpop_replay

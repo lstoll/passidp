@@ -48,8 +48,8 @@ func (e *EnrollmentStore) CreatePendingEnrollment(userID uuid.UUID, validity tim
 
 	err := e.queries.CreatePendingEnrollment(context.Background(), dbsql.CreatePendingEnrollmentParams{
 		ID: enrollment.ID.String(), UserID: enrollment.UserID.String(),
-		EnrollmentKey: enrollment.EnrollmentKey, CreatedAt: enrollment.CreatedAt,
-		ExpiresAt: sql.NullTime{Time: enrollment.ExpiresAt, Valid: true},
+		EnrollmentKey: enrollment.EnrollmentKey, CreatedAt: enrollment.CreatedAt.UnixMicro(),
+		ExpiresAt: enrollment.ExpiresAt.UnixMicro(),
 	})
 	if err != nil {
 		return PendingEnrollment{}, fmt.Errorf("insert enrollment: %w", err)
@@ -87,7 +87,7 @@ func (e *EnrollmentStore) pendingEnrollment(row dbsql.PendingEnrollment, err err
 // ConsumePendingEnrollment deletes a still-valid enrollment and returns it.
 func (e *EnrollmentStore) ConsumePendingEnrollment(enrollmentID uuid.UUID) (PendingEnrollment, error) {
 	row, err := e.queries.ConsumePendingEnrollment(context.Background(), dbsql.ConsumePendingEnrollmentParams{
-		ID: enrollmentID.String(), ExpiresAt: sql.NullTime{Time: time.Now(), Valid: true},
+		ID: enrollmentID.String(), ExpiresAt: time.Now().UnixMicro(),
 	})
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -122,7 +122,7 @@ func (e *EnrollmentStore) ListPendingEnrollmentsByUser(userID uuid.UUID) ([]Pend
 }
 
 func (e *EnrollmentStore) GarbageCollectPendingEnrollments() (int, error) {
-	deleted, err := e.queries.GarbageCollectPendingEnrollments(context.Background(), sql.NullTime{Time: time.Now(), Valid: true})
+	deleted, err := e.queries.GarbageCollectPendingEnrollments(context.Background(), time.Now().UnixMicro())
 	if err != nil {
 		return 0, fmt.Errorf("delete expired enrollments: %w", err)
 	}
@@ -142,9 +142,6 @@ func convertPendingEnrollment(row dbsql.PendingEnrollment) (PendingEnrollment, e
 	if err != nil {
 		return PendingEnrollment{}, err
 	}
-	if !row.ExpiresAt.Valid {
-		return PendingEnrollment{}, fmt.Errorf("enrollment has no expiry")
-	}
 	return PendingEnrollment{ID: id, UserID: userID, EnrollmentKey: row.EnrollmentKey,
-		CreatedAt: row.CreatedAt, ExpiresAt: row.ExpiresAt.Time}, nil
+		CreatedAt: time.UnixMicro(row.CreatedAt), ExpiresAt: time.UnixMicro(row.ExpiresAt)}, nil
 }

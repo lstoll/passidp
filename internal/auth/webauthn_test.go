@@ -16,13 +16,9 @@ import (
 	"uuid"
 
 	"filippo.io/passkey"
-	"lds.li/passidp/internal/appsession"
 	"lds.li/passidp/internal/config"
 	"lds.li/passidp/internal/storage"
 	"lds.li/passidp/internal/webcommon"
-	"lds.li/session"
-	"lds.li/session/sessiontest"
-	"lds.li/web"
 	"lds.li/web/webtest"
 )
 
@@ -50,14 +46,12 @@ func TestWebauthnAuth(t *testing.T) {
 
 	t.Run("login_c2sp", func(t *testing.T) {
 		authenticator, credential, _ := createUserWithPasskey(t, auth, nil)
-		as := doTestLogin(t, auth, authenticator, credential)
+		ls := doTestLogin(t, auth, authenticator, credential)
 
 		t.Run("session_expiry", func(t *testing.T) {
-			as.ExpiresAt = time.Now().Add(-1 * time.Second)
+			ls.ExpiresAt = time.Now().Add(-1 * time.Second)
 
-			req, _ := requestWithSession(t, "GET", "/",
-				appsession.Data{Auth: as},
-			)
+			req := requestWithLogin(t, "GET", "/", ls)
 			rw := webtest.NewResponse()
 
 			if err := auth.HandleIndex(req.RawRequest().Context(), rw, req); err == nil {
@@ -198,10 +192,10 @@ func TestLookupUser(t *testing.T) {
 	mustFind(t, "custom-subject")
 }
 
-func doTestLogin(t *testing.T, auth *Authenticator, authenticator virtualwebauthn.Authenticator, credential virtualwebauthn.Credential) appsession.Auth {
+func doTestLogin(t *testing.T, auth *Authenticator, authenticator virtualwebauthn.Authenticator, credential virtualwebauthn.Credential) loginState {
 	t.Helper()
 
-	as := appsession.Auth{}
+	browser := newTestBrowser(t)
 
 	lrw := httptest.NewRecorder()
 	lrr := httptest.NewRequest("GET", "/needredir", nil)
@@ -214,12 +208,12 @@ func doTestLogin(t *testing.T, auth *Authenticator, authenticator virtualwebauth
 		t.Fatalf("expected redirect, got no location")
 	}
 
-	if len(as.Flows) != 0 {
-		t.Fatalf("expected no flows to be created in session during TriggerLogin, got %d", len(as.Flows))
+	browser.receive(lrw.Result())
+	if !browser.session().IsNew() {
+		t.Fatal("expected TriggerLogin not to create a session")
 	}
 
-	req, change := requestWithSession(t, "GET", lrw.Result().Header.Get("Location"),
-		appsession.Data{Auth: as},
+	req := browser.request("GET", lrw.Result().Header.Get("Location"),
 		webtest.RequestWithStaticContent(webcommon.Static, "/static"),
 	)
 
@@ -231,6 +225,7 @@ func doTestLogin(t *testing.T, auth *Authenticator, authenticator virtualwebauth
 	if rw.Result().StatusCode != http.StatusOK {
 		t.Fatalf("expected status OK, got %d", rw.Result().StatusCode)
 	}
+	browser.receive(rw.Result())
 
 	body, err := io.ReadAll(rw.Result().Body)
 	if err != nil {
@@ -244,8 +239,7 @@ func doTestLogin(t *testing.T, auth *Authenticator, authenticator virtualwebauth
 	}
 	extractedFlowID := string(flowIDMatch[1])
 
-	beginReq, beginChange := requestWithSession(t, "POST", "/login/begin",
-		change.Data(),
+	beginReq := browser.request("POST", "/login/begin",
 		webtest.RequestWithJSONBody(map[string]any{"flowID": extractedFlowID}),
 	)
 
@@ -256,6 +250,7 @@ func doTestLogin(t *testing.T, auth *Authenticator, authenticator virtualwebauth
 	if beginRw.Result().StatusCode != http.StatusOK {
 		t.Fatalf("expected begin status OK, got %d", beginRw.Result().StatusCode)
 	}
+	browser.receive(beginRw.Result())
 
 	optionsJSON, err := io.ReadAll(beginRw.Result().Body)
 	if err != nil {
@@ -283,8 +278,8 @@ func doTestLogin(t *testing.T, auth *Authenticator, authenticator virtualwebauth
 		"credentialAssertionResponse": json.RawMessage(assertionResponse),
 	}
 
-	loginReq, loginChange := requestWithSession(t, "POST", "/finishWebauthnLogin",
-		beginChange.Data(),
+	preLoginCookie := browser.cookie
+	loginReq := browser.request("POST", "/finishWebauthnLogin",
 		webtest.RequestWithJSONBody(loginData),
 	)
 
@@ -295,6 +290,10 @@ func doTestLogin(t *testing.T, auth *Authenticator, authenticator virtualwebauth
 
 	if loginRw.Result().StatusCode != http.StatusOK {
 		t.Fatalf("expected login status OK, got %d", loginRw.Result().StatusCode)
+	}
+	browser.receive(loginRw.Result())
+	if browser.cookie == nil || browser.cookie.Value == preLoginCookie.Value {
+		t.Fatal("expected login to renew the session credential")
 	}
 
 	loginResponseBody, err := io.ReadAll(loginRw.Result().Body)
@@ -314,14 +313,21 @@ func doTestLogin(t *testing.T, auth *Authenticator, authenticator virtualwebauth
 		t.Fatalf("login failed with error: %s", loginResponse.Error)
 	}
 
-	as = loginChange.Data().Auth
-	if as.ExpiresAt.IsZero() {
+	sess := browser.session()
+	ls, ok := loginKey.Get(sess)
+	if !ok {
+		t.Fatal("login not stored in session")
+	}
+	if ls.ExpiresAt.IsZero() {
 		t.Fatal("ExpiresAt not set after login")
 	}
-	if as.AuthenticatedAt.IsZero() {
+	if ls.AuthenticatedAt.IsZero() {
 		t.Fatal("AuthenticatedAt not set after login")
 	}
-	return as
+	if flows, ok := flowsKey.Get(sess); ok && len(flows) != 0 {
+		t.Fatalf("expected completed flow to be removed, got %d", len(flows))
+	}
+	return ls
 }
 
 func createUserWithPasskey(t *testing.T, auth *Authenticator, registrationUserID func(*config.User) string) (virtualwebauthn.Authenticator, virtualwebauthn.Credential, uuid.UUID) {
@@ -403,18 +409,6 @@ func createUserWithPasskey(t *testing.T, auth *Authenticator, registrationUserID
 	}
 
 	return authenticator, credential, userID
-}
-
-func requestWithSession(t *testing.T, method, url string, data appsession.Data, opts ...webtest.RequestOpt) (*web.Request, *sessiontest.Change[appsession.Data]) {
-	t.Helper()
-	req := webtest.NewRequest(method, url, opts...)
-	manager, err := session.NewKVManager[appsession.Data](session.NewMemoryKV(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, change := sessiontest.WithSession(t, req.RawRequest(), manager, data)
-	raw = raw.WithContext(appsession.WithManagerContext(raw.Context(), manager))
-	return web.NewRequestFrom(raw), change
 }
 
 func mustAuthDataFromRecord(t *testing.T, record string) []byte {

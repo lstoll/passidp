@@ -32,28 +32,18 @@ func (s *Storage) useClientAssertion(ctx context.Context, clientID, jti string, 
 		return fmt.Errorf("oauth2as: client assertion already expired")
 	}
 	key := clientAssertionKey(clientID, jti)
-	return s.transact(ctx, func(q *dbsql.Queries) error {
-		rows, err := q.InsertOAuthClientAssertion(ctx, dbsql.InsertOAuthClientAssertionParams{
-			AssertionKey: key[:], ExpiresAt: expiresAt.UnixMicro(),
-		})
-		if err != nil {
-			return err
-		}
-		if rows == 1 {
-			return nil
-		}
-		// A record whose expiry passed but was not cleaned up yet is reusable.
-		rows, err = q.ReuseExpiredOAuthClientAssertion(ctx, dbsql.ReuseExpiredOAuthClientAssertionParams{
-			AssertionKey: key[:], ExpiresAt: expiresAt.UnixMicro(), Cutoff: now.UnixMicro(),
-		})
-		if err != nil {
-			return err
-		}
-		if rows == 0 {
-			return ErrClientAssertionReplay
-		}
-		return nil
+	// A record whose expiry passed but was not cleaned up yet is reused. The
+	// single statement keeps the check and the write atomic.
+	rows, err := dbsql.New(s.db).RecordOAuthClientAssertion(ctx, dbsql.RecordOAuthClientAssertionParams{
+		AssertionKey: key[:], ExpiresAt: expiresAt.UnixMicro(), Cutoff: now.UnixMicro(),
 	})
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return ErrClientAssertionReplay
+	}
+	return nil
 }
 
 // clientAssertionKey namespaces the attacker-controlled jti by client and

@@ -33,7 +33,7 @@ func TestOAuth2ExtDPoPClientFlowAndRefresh(t *testing.T) {
 
 	const clientID = "public-cli"
 	clients := loopbackClientSource{id: clientID}
-	signer := internal.NewTestSigner(t, jwt.ES256)
+	signer := internal.NewTestSigner(t, jwt.ES384)
 	verificationKeys, err := jwt.NewVerificationKeySetFromSigner(signer)
 	if err != nil {
 		t.Fatal(err)

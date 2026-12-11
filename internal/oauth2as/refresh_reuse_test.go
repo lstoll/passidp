@@ -25,7 +25,7 @@ func TestRefreshReuseRequiresAuthentication(t *testing.T) {
 			t.Run(fmt.Sprintf("grace=%s/dpop=%t", grace, bound), func(t *testing.T) {
 				store := newTestStorage(t)
 				signer, keys := testSignerVerifier(t)
-				proofKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+				proofKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 				if err != nil {
 					t.Fatal(err)
 				}

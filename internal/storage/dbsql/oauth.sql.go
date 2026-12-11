@@ -320,25 +320,6 @@ func (q *Queries) InsertOAuthAuthCode(ctx context.Context, arg InsertOAuthAuthCo
 	return err
 }
 
-const insertOAuthClientAssertion = `-- name: InsertOAuthClientAssertion :execrows
-INSERT INTO oauth2as_client_assertions (assertion_key, expires_at)
-VALUES (?1, ?2)
-ON CONFLICT(assertion_key) DO NOTHING
-`
-
-type InsertOAuthClientAssertionParams struct {
-	AssertionKey []byte
-	ExpiresAt    int64
-}
-
-func (q *Queries) InsertOAuthClientAssertion(ctx context.Context, arg InsertOAuthClientAssertionParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, insertOAuthClientAssertion, arg.AssertionKey, arg.ExpiresAt)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const insertOAuthGrant = `-- name: InsertOAuthGrant :exec
 INSERT INTO oauth2as_grants (id, user_id, client_id, granted_scopes, redirect_uri, code_challenge, nonce, max_age, granted_at, authenticated_at, expires_at, dpop_thumbprint, acr, amr, version)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
@@ -479,19 +460,26 @@ func (q *Queries) ListOAuthRefreshSessions(ctx context.Context, arg ListOAuthRef
 	return items, nil
 }
 
-const reuseExpiredOAuthClientAssertion = `-- name: ReuseExpiredOAuthClientAssertion :execrows
-UPDATE oauth2as_client_assertions SET expires_at = ?1
-WHERE assertion_key = ?2 AND expires_at <= ?3
+const recordOAuthClientAssertion = `-- name: RecordOAuthClientAssertion :execrows
+INSERT INTO oauth2as_client_assertions (assertion_key, expires_at)
+SELECT ?1, ?2
+WHERE NOT EXISTS (
+ SELECT 1 FROM oauth2as_client_assertions
+ WHERE oauth2as_client_assertions.assertion_key = ?1 AND oauth2as_client_assertions.expires_at > ?3
+)
+ON CONFLICT(assertion_key) DO UPDATE SET expires_at = excluded.expires_at
 `
 
-type ReuseExpiredOAuthClientAssertionParams struct {
-	ExpiresAt    int64
+type RecordOAuthClientAssertionParams struct {
 	AssertionKey []byte
+	ExpiresAt    int64
 	Cutoff       int64
 }
 
-func (q *Queries) ReuseExpiredOAuthClientAssertion(ctx context.Context, arg ReuseExpiredOAuthClientAssertionParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, reuseExpiredOAuthClientAssertion, arg.ExpiresAt, arg.AssertionKey, arg.Cutoff)
+// Inserts the assertion ID, or reuses a record whose expiry passed but was not
+// cleaned up yet. Zero rows affected means the assertion is a replay.
+func (q *Queries) RecordOAuthClientAssertion(ctx context.Context, arg RecordOAuthClientAssertionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, recordOAuthClientAssertion, arg.AssertionKey, arg.ExpiresAt, arg.Cutoff)
 	if err != nil {
 		return 0, err
 	}

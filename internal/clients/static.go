@@ -62,7 +62,7 @@ func NewStaticClients(configured []config.Client) (*StaticClients, error) {
 				if err != nil {
 					return nil, fmt.Errorf("client %s key %d: %w", cl.ID, i, err)
 				}
-				if key.Algorithm != jwt.ES256 && key.Algorithm != jwt.RS256 {
+				if !slices.Contains(oauth2as.ClientAssertionAlgorithms, key.Algorithm) {
 					return nil, fmt.Errorf("client %s key %d: unsupported private_key_jwt algorithm %s", cl.ID, i, key.Algorithm)
 				}
 				keys = append(keys, key)
@@ -85,19 +85,20 @@ func NewStaticClients(configured []config.Client) (*StaticClients, error) {
 			clients.remoteJWKS = append(clients.remoteJWKS, &RemoteJWKS{ClientID: cl.ID, URL: cl.JWKSURL, keys: set})
 		}
 		client := &oauth2as.Client{
-			ID:                      cl.ID,
-			RedirectURIs:            slices.Clone(cl.RedirectURLs),
-			Public:                  cl.Public,
-			SkipPKCE:                cl.SkipPKCE,
-			IDTokenSigningAlgorithm: jwt.ES256,
-			ClaimsPolicy:            cl.ClaimsPolicy,
-			AuthorizationPolicy:     cl.AuthorizationPolicy,
-			GrantValidity:           cl.GrantValidity.Duration(),
-			TokenValidity:           cl.TokenValidity.Duration(),
-			RefreshValidity:         cl.RefreshValidity.Duration(),
-			DPoPRefreshValidity:     cl.DPoPRefreshValidity.Duration(),
+			ID:                          cl.ID,
+			RedirectURIs:                slices.Clone(cl.RedirectURLs),
+			Public:                      cl.Public,
+			SkipPKCE:                    cl.SkipPKCE,
+			IDTokenSigningAlgorithm:     cl.IDTokenSigningAlg,
+			AccessTokenSigningAlgorithm: cl.AccessTokenSigningAlg,
+			ClaimsPolicy:                cl.ClaimsPolicy,
+			AuthorizationPolicy:         cl.AuthorizationPolicy,
+			GrantValidity:               cl.GrantValidity.Duration(),
+			TokenValidity:               cl.TokenValidity.Duration(),
+			RefreshValidity:             cl.RefreshValidity.Duration(),
+			DPoPRefreshValidity:         cl.DPoPRefreshValidity.Duration(),
 		}
-		if cl.UseRS256 {
+		if cl.UseRS256 && client.IDTokenSigningAlgorithm == "" {
 			client.IDTokenSigningAlgorithm = jwt.RS256
 		}
 		if keys := verificationKeys[cl.ID]; keys != nil {

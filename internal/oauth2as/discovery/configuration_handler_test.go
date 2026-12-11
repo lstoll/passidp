@@ -3,6 +3,7 @@ package discovery_test
 import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
@@ -75,6 +76,54 @@ func TestConfigurationHandlerCaching(t *testing.T) {
 	}
 	if head := request(h, http.MethodHead, "/.well-known/jwks.json", ""); head.Code != http.StatusOK || head.Body.Len() != 0 {
 		t.Fatalf("HEAD status=%d body=%q", head.Code, head.Body.String())
+	}
+}
+
+func TestConfigurationHandlerFiltersMLDSAByUserAgent(t *testing.T) {
+	classical, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pq, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := jwt.NewVerificationKeySet(
+		jwt.VerificationKey{Key: &classical.PublicKey, Algorithm: jwt.ES384, KeyID: "classical"},
+		jwt.VerificationKey{Key: pq.Public(), Algorithm: jwt.MLDSA44, KeyID: "pq"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const excluded = "Go-http-client/2.0"
+	h := newHandler(t, discovery.ConfigurationHandlerConfig{
+		Metadata: testMetadata(), VerificationKeys: keys,
+		JWKSMLDSAExcludedUserAgents: []string{excluded},
+	})
+	fetch := func(userAgent, etag string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "https://issuer.example/.well-known/jwks.json", nil)
+		req.Header.Set("User-Agent", userAgent)
+		req.Header.Set("If-None-Match", etag)
+		response := httptest.NewRecorder()
+		h.ServeHTTP(response, req)
+		if got := response.Header().Get("Vary"); got != "User-Agent" {
+			t.Fatalf("Vary for %q = %q", userAgent, got)
+		}
+		return response
+	}
+
+	full := fetch("Go-http-client/1.1", "")
+	if full.Code != http.StatusOK || !strings.Contains(full.Body.String(), `"alg":"ML-DSA-44"`) {
+		t.Fatalf("full JWKS: status=%d body=%s", full.Code, full.Body)
+	}
+	filtered := fetch(excluded, full.Header().Get("ETag"))
+	if filtered.Code != http.StatusOK || strings.Contains(filtered.Body.String(), `"alg":"ML-DSA-44"`) ||
+		!strings.Contains(filtered.Body.String(), `"kid":"classical"`) {
+		t.Fatalf("filtered JWKS: status=%d body=%s", filtered.Code, filtered.Body)
+	}
+	if got := fetch(excluded, filtered.Header().Get("ETag")); got.Code != http.StatusNotModified {
+		t.Fatalf("filtered conditional response: status=%d", got.Code)
 	}
 }
 
@@ -183,7 +232,7 @@ func TestDefaultCoreMetadataAdvertisesSupportedFlows(t *testing.T) {
 	if got, want := metadata.TokenEndpointAuthMethodsSupported, []string{"none", "client_secret_basic", "client_secret_post", "private_key_jwt"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("token endpoint auth methods = %v, want %v", got, want)
 	}
-	if got, want := metadata.IDTokenSigningAlgValuesSupported, []string{"ES256", "RS256"}; !reflect.DeepEqual(got, want) {
+	if got, want := metadata.IDTokenSigningAlgValuesSupported, []string{"ES384", "RS256"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("ID token signing algorithms = %v, want %v", got, want)
 	}
 }
@@ -196,18 +245,18 @@ func testMetadata() *provider.OIDCProviderMetadata {
 		JWKSURI:                          "https://issuer.example/.well-known/jwks.json",
 		ResponseTypesSupported:           []string{"code"},
 		SubjectTypesSupported:            []string{"public"},
-		IDTokenSigningAlgValuesSupported: []string{"ES256"},
+		IDTokenSigningAlgValuesSupported: []string{"ES384"},
 		GrantTypesSupported:              []string{"authorization_code"},
 	}
 }
 
 func testKeys(t *testing.T, kid string) *jwt.VerificationKeySet {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys, err := jwt.NewVerificationKeySet(jwt.VerificationKey{Key: &key.PublicKey, Algorithm: jwt.ES256, KeyID: kid})
+	keys, err := jwt.NewVerificationKeySet(jwt.VerificationKey{Key: &key.PublicKey, Algorithm: jwt.ES384, KeyID: kid})
 	if err != nil {
 		t.Fatal(err)
 	}

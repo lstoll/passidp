@@ -17,9 +17,14 @@ import (
 	"lds.li/passidp/internal/oauth2as/oauth2proto"
 	"lds.li/passidp/internal/policy"
 	"lds.li/passidp/internal/ratelimit"
+	"lds.li/session"
 	"lds.li/web"
 	"lds.li/web/httperror"
 )
+
+// authRequestsKey holds authorization requests parked while the user logs in,
+// keyed by the ID passed through the login return URL.
+var authRequestsKey = session.NewKey[map[string]oauth2as.AuthRequest]("oidcsvr.authRequests")
 
 type Server struct {
 	Auth      *auth.Authenticator
@@ -76,12 +81,8 @@ func (s *Server) HandleAuthorizationRequestReturn(ctx context.Context, w web.Res
 	if reqID == "" {
 		return httperror.BadRequestErrf("no request ID")
 	}
-	data := appsession.FromContext(ctx).Get()
-	if data.AuthRequests == nil {
-		return httperror.BadRequestErrf("no requests in session")
-	}
-
-	authReq, ok := data.AuthRequests[reqID]
+	authReqs, _ := authRequestsKey.Get(session.FromContext(ctx))
+	authReq, ok := authReqs[reqID]
 	if !ok {
 		return httperror.BadRequestErrf("no request in session")
 	}
@@ -152,15 +153,18 @@ func (s *Server) createGrant(ctx context.Context, request *oauth2as.AuthRequest,
 }
 
 func (s *Server) stashAuthRequestAndLogin(ctx context.Context, w web.ResponseWriter, r *web.Request, authReq *oauth2as.AuthRequest) error {
-	sess := appsession.FromContext(ctx)
-	data := sess.Get()
-	if data.AuthRequests == nil {
-		data.AuthRequests = make(map[string]oauth2as.AuthRequest)
+	sess := session.FromContext(ctx)
+	authReqs, _ := authRequestsKey.Get(sess)
+	if authReqs == nil {
+		authReqs = make(map[string]oauth2as.AuthRequest)
 	}
 
 	reqID := uuid.New().String()
-	data.AuthRequests[reqID] = *authReq
-	sess.Save()
+	authReqs[reqID] = *authReq
+	authRequestsKey.Set(sess, authReqs)
+	if err := appsession.Save(ctx, w); err != nil {
+		return fmt.Errorf("saving session: %w", err)
+	}
 
 	s.Auth.TriggerLogin(w, r.RawRequest(), "/resumeAuthorization?id="+reqID)
 	return nil

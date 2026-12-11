@@ -7,8 +7,6 @@ package dbsql
 
 import (
 	"context"
-	"database/sql"
-	"time"
 )
 
 const cleanupExpiredDynamicClients = `-- name: CleanupExpiredDynamicClients :execrows
@@ -16,7 +14,7 @@ DELETE FROM dynamic_clients
 WHERE active = false OR expires_at < ?
 `
 
-func (q *Queries) CleanupExpiredDynamicClients(ctx context.Context, expiresAt time.Time) (int64, error) {
+func (q *Queries) CleanupExpiredDynamicClients(ctx context.Context, expiresAt int64) (int64, error) {
 	result, err := q.db.ExecContext(ctx, cleanupExpiredDynamicClients, expiresAt)
 	if err != nil {
 		return 0, err
@@ -32,7 +30,7 @@ RETURNING id, user_id, enrollment_key, created_at, expires_at
 
 type ConsumePendingEnrollmentParams struct {
 	ID        string
-	ExpiresAt sql.NullTime
+	ExpiresAt int64
 }
 
 func (q *Queries) ConsumePendingEnrollment(ctx context.Context, arg ConsumePendingEnrollmentParams) (PendingEnrollment, error) {
@@ -56,8 +54,8 @@ VALUES (?, ?, ?, ?, ?, ?)
 type CreateDynamicClientParams struct {
 	ID               string
 	Active           bool
-	ExpiresAt        time.Time
-	CreatedAt        time.Time
+	ExpiresAt        int64
+	CreatedAt        int64
 	ClientSecret     string
 	RegistrationBlob string
 }
@@ -83,8 +81,8 @@ type CreatePendingEnrollmentParams struct {
 	ID            string
 	UserID        string
 	EnrollmentKey string
-	CreatedAt     time.Time
-	ExpiresAt     sql.NullTime
+	CreatedAt     int64
+	ExpiresAt     int64
 }
 
 func (q *Queries) CreatePendingEnrollment(ctx context.Context, arg CreatePendingEnrollmentParams) error {
@@ -112,7 +110,7 @@ DELETE FROM dpop_replay
 WHERE until < ?
 `
 
-func (q *Queries) GarbageCollectDPoPProofs(ctx context.Context, until time.Time) (int64, error) {
+func (q *Queries) GarbageCollectDPoPProofs(ctx context.Context, until int64) (int64, error) {
 	result, err := q.db.ExecContext(ctx, garbageCollectDPoPProofs, until)
 	if err != nil {
 		return 0, err
@@ -125,7 +123,7 @@ DELETE FROM pending_enrollments
 WHERE expires_at < ?
 `
 
-func (q *Queries) GarbageCollectPendingEnrollments(ctx context.Context, expiresAt sql.NullTime) (int64, error) {
+func (q *Queries) GarbageCollectPendingEnrollments(ctx context.Context, expiresAt int64) (int64, error) {
 	result, err := q.db.ExecContext(ctx, garbageCollectPendingEnrollments, expiresAt)
 	if err != nil {
 		return 0, err
@@ -191,25 +189,6 @@ func (q *Queries) GetPendingEnrollmentByKey(ctx context.Context, enrollmentKey s
 	return i, err
 }
 
-const insertDPoPProof = `-- name: InsertDPoPProof :execrows
-INSERT INTO dpop_replay (proof_key, until)
-VALUES (?, ?)
-ON CONFLICT(proof_key) DO NOTHING
-`
-
-type InsertDPoPProofParams struct {
-	ProofKey []byte
-	Until    time.Time
-}
-
-func (q *Queries) InsertDPoPProof(ctx context.Context, arg InsertDPoPProofParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, insertDPoPProof, arg.ProofKey, arg.Until)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const listActiveDynamicClients = `-- name: ListActiveDynamicClients :many
 SELECT id, active, expires_at, created_at, client_secret, registration_blob
 FROM dynamic_clients
@@ -217,7 +196,7 @@ WHERE active = true AND expires_at > ?
 ORDER BY created_at DESC
 `
 
-func (q *Queries) ListActiveDynamicClients(ctx context.Context, expiresAt time.Time) ([]DynamicClient, error) {
+func (q *Queries) ListActiveDynamicClients(ctx context.Context, expiresAt int64) ([]DynamicClient, error) {
 	rows, err := q.db.QueryContext(ctx, listActiveDynamicClients, expiresAt)
 	if err != nil {
 		return nil, err
@@ -282,20 +261,25 @@ func (q *Queries) ListPendingEnrollmentsByUser(ctx context.Context, userID strin
 	return items, nil
 }
 
-const refreshExpiredDPoPProof = `-- name: RefreshExpiredDPoPProof :execrows
-UPDATE dpop_replay
-SET until = ?1
-WHERE proof_key = ?2 AND until < ?3
+const recordDPoPProof = `-- name: RecordDPoPProof :execrows
+INSERT INTO dpop_replay (proof_key, until)
+SELECT ?1, ?2
+WHERE NOT EXISTS (
+ SELECT 1 FROM dpop_replay WHERE dpop_replay.proof_key = ?1 AND dpop_replay.until >= ?3
+)
+ON CONFLICT(proof_key) DO UPDATE SET until = excluded.until
 `
 
-type RefreshExpiredDPoPProofParams struct {
-	Until    time.Time
+type RecordDPoPProofParams struct {
 	ProofKey []byte
-	Cutoff   time.Time
+	Until    int64
+	Cutoff   int64
 }
 
-func (q *Queries) RefreshExpiredDPoPProof(ctx context.Context, arg RefreshExpiredDPoPProofParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, refreshExpiredDPoPProof, arg.Until, arg.ProofKey, arg.Cutoff)
+// Inserts the proof, or takes over a recorded proof whose deadline passed but
+// was not collected yet. Zero rows affected means the proof is a replay.
+func (q *Queries) RecordDPoPProof(ctx context.Context, arg RecordDPoPProofParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, recordDPoPProof, arg.ProofKey, arg.Until, arg.Cutoff)
 	if err != nil {
 		return 0, err
 	}

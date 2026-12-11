@@ -326,11 +326,20 @@ func (s *Server) prepareTokenResponse(ctx context.Context, client *Client, loade
 		}
 		return nil, &oauth2proto.HTTPError{Code: http.StatusInternalServerError, Message: "internal error", CauseMsg: "handler returned error", Cause: err}
 	}
-	algorithm := s.defaultIDTokenSigningAlgorithm()
+	idAlgorithm := s.defaultIDTokenSigningAlgorithm()
 	if client.IDTokenSigningAlgorithm != "" {
-		algorithm = client.IDTokenSigningAlgorithm
+		idAlgorithm = client.IDTokenSigningAlgorithm
 	}
-	return s.buildTokenResponse(ctx, algorithm, loaded, response, bound)
+	accessAlgorithm := s.defaultAccessTokenSigningAlgorithm()
+	if client.AccessTokenSigningAlgorithm != "" {
+		accessAlgorithm = client.AccessTokenSigningAlgorithm
+	}
+	for _, alg := range []jwt.Algorithm{idAlgorithm, accessAlgorithm} {
+		if !slices.Contains(s.signingAlgorithms(), alg) {
+			return nil, &oauth2proto.HTTPError{Code: http.StatusInternalServerError, Message: "internal error", CauseMsg: fmt.Sprintf("client %s uses signing algorithm %s, which is not enabled", client.ID, alg)}
+		}
+	}
+	return s.buildTokenResponse(ctx, idAlgorithm, accessAlgorithm, loaded, response, bound)
 }
 
 func invalidDPoPProofError(cause error) *oauth2proto.TokenError {
@@ -345,7 +354,7 @@ type preparedTokenResponse struct {
 
 // buildTokenResponse creates and signs the complete response without changing
 // storage. The caller atomically commits the prepared grant and token records.
-func (s *Server) buildTokenResponse(ctx context.Context, idTokenAlgorithm jwt.Algorithm, loadedGrant *loadedGrant, tresp *TokenResponse, isDPoPBound bool) (*preparedTokenResponse, error) {
+func (s *Server) buildTokenResponse(ctx context.Context, idTokenAlgorithm, accessTokenAlgorithm jwt.Algorithm, loadedGrant *loadedGrant, tresp *TokenResponse, isDPoPBound bool) (*preparedTokenResponse, error) {
 	var refreshToken string
 	var storedRefreshToken *storedRefreshToken
 	var refreshSession *storedRefreshSession
@@ -380,7 +389,6 @@ func (s *Server) buildTokenResponse(ctx context.Context, idTokenAlgorithm jwt.Al
 		return nil, fmt.Errorf("building access token claims: %w", err)
 	}
 
-	accessTokenAlgorithm := s.accessTokenSigningAlgorithm()
 	atSigned, err := s.config.Signer.Sign(ctx, ac.Claims, jwt.SignOptions{Type: ac.Type, Algorithm: accessTokenAlgorithm})
 	if err != nil {
 		return nil, fmt.Errorf("signing access token with algorithm %s: %w", accessTokenAlgorithm, err)

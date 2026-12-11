@@ -60,7 +60,7 @@ func TestMultiClientsStaticClientPrecedence(t *testing.T) {
 }
 
 func TestMultiClientsStaticJWTDoesNotFallBackToDynamicSecret(t *testing.T) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

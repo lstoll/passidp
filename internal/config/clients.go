@@ -1,5 +1,7 @@
 package config
 
+import "lds.li/oauth2ext/jwt"
+
 // Client represents an individual oauth2/oidc client.
 type Client struct {
 	// ID is the identifier for this client, corresponds to the client ID.
@@ -24,8 +26,16 @@ type Client struct {
 	Public bool `json:"public"`
 	// SkipPKCE indicates that this client should not be required to use PKCE.
 	SkipPKCE bool `json:"skipPKCE"`
-	// UseRS256 indicates that this client should use RS256 for signed tokens.
+	// UseRS256 is a deprecated alias for idTokenSigningAlg: RS256.
 	UseRS256 bool `json:"useRS256"`
+	// IDTokenSigningAlg selects the ID token signing algorithm. It must be in
+	// the issuer's signingAlgorithms. Defaults to defaultIDTokenSigningAlg.
+	IDTokenSigningAlg jwt.Algorithm `json:"idTokenSigningAlg,omitempty"`
+	// AccessTokenSigningAlg selects the access token signing algorithm. Access
+	// tokens are verified by resource servers, so only set this when every
+	// service that reads them supports the algorithm. It must be in the
+	// issuer's signingAlgorithms. Defaults to defaultAccessTokenSigningAlg.
+	AccessTokenSigningAlg jwt.Algorithm `json:"accessTokenSigningAlg,omitempty"`
 	// ClaimsPolicy is a CEL expression that can be used to modify the claims
 	// for this client. `claims` is a JSON object of ID token claims. Use
 	// claims.patch({...}) to overlay values; null deletes a claim. The
